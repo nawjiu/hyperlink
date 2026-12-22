@@ -111,18 +111,20 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.4.0）
-            - **新增内置规则：京东（jd.com / 3.cn / u.jd.com）**。`3.cn/xxxx` 这类分享短链会自动跟随 302 跳到
-              `item.m.jd.com/product/{skuId}.html`，取出 skuId 后按京东 App 自己的写法拼出完整深链：
+            ### 本版内容（v3.5.0）
+            - **京东链接直达**（`3.cn/…`、`u.jd.com/…`、`item.m.jd.com/product/{sku}.html`）：
+              短链跟 302 拿到 `skuId`，按京东 App 自己的写法拼完整深链
               `openApp.jdMobile://virtual?params=<URL 编码的 {"category":"jump","des":"productDetail","skuId":…}>`，
-              点名 `com.jingdong.app.mall` 直接打开商品详情页；也识别 `item.jd.com/{sku}.html`、带 `skuId=` / `sku=` / `wareId=` 的地址
-            - **修复两个导致「取不到跳转直链」的问题**：
-              1) 之前 `3.cn` 不在规则里也不是已知短链域名，既不跟跳转也没有平台规则，只能落到通用网页提取；
-              2) 京东页面里 `openApp.jdMobile://virtual?` 只是模板（params 由 JS 动态拼），旧版通用提取会拿到这个没有参数的
-                 空壳地址，点了当然打不开。现在：通用提取会过滤掉这种空壳 scheme 地址；京东页面改为从页面里读 `skuId` 自己拼完整深链
-            - 卡片按钮显示「去京东看」；`<queries>` 增加 `openApp.jdMobile` / `openapp.jdmobile`
-            - 其余同 v3.3.0：什么值得买、淘宝/天猫、拼多多规则，添加页「尝试识别跳转地址」按钮，固定发布签名（可直接覆盖安装），
-              分类 / 备注展开 / 导入导出两级勾选 / 分类映射 / 自动去重、按 ABI 拆分瘦身
+              点名 `com.jingdong.app.mall` 打开商品详情页；页面里只有模板 `openApp.jdMobile://virtual?` 的空壳地址会被过滤
+            - **跳转地址识别规则扩充到 7 类**（抓取页面后一起找，最多返回 8 条候选）：
+              ① `meta al:android:url` + `al:android:package`；② `<link rel="alternate" href="android-app://…">` App Links 声明；
+              ③ 京东页面按 `skuId` 拼深链；④ `intent://…#Intent;…;end`；⑤ `meta refresh` 里的 scheme；
+              ⑥ 内联脚本 / 按钮 / JSON 里的所有自定义 scheme；⑦ 页面只声明包名时用当前网页地址 + 包名兜底。
+              另外直接把 App 的 `xxx://…` 或 `intent://…` 粘进来也能识别。页面读取上限从 200KB 提到 500KB
+            - **识别到多个跳转地址时让用户选**：只有 1 条就自动填上；≥2 条时在识别结果下方列出单选框
+              （来源说明 + 跳转地址 + 目标包名），点一下切换用哪条，保存时存所选的那条
+            - 其余同前：什么值得买 / 淘宝天猫 / 拼多多 / 抖音 / B站 / 快手 / 小红书 / 知乎 等规则、添加页「尝试识别跳转地址」按钮、
+              固定发布签名（可直接覆盖安装 v3.1.0 及以上）、分类 / 备注展开 / 导入导出两级勾选 / 分类映射 / 自动去重、按 ABI 拆分瘦身
 
             > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
           files: dist/*.apk

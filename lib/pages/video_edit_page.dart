@@ -62,6 +62,10 @@ class _VideoEditPageState extends State<VideoEditPage> {
   _LinkState _linkState = _LinkState.idle;
   ParsedVideoLink? _parsed;
 
+  /// 识别到的多条候选跳转地址（≥2 条时才在页面上列出来让用户选）
+  List<AppLinkCandidate> _appCandidates = const <AppLinkCandidate>[];
+  int _selectedCandidate = 0;
+
   late int _categoryId;
   late String _categoryName;
 
@@ -95,6 +99,8 @@ class _VideoEditPageState extends State<VideoEditPage> {
         rawUrl: video.rawLink,
       );
       _linkState = _LinkState.parsed;
+      _appCandidates = const <AppLinkCandidate>[];
+      _selectedCandidate = 0;
     } else {
       _categoryId = widget.initialCategoryId ?? -1;
       _categoryName = widget.initialCategoryName ?? '';
@@ -152,6 +158,47 @@ class _VideoEditPageState extends State<VideoEditPage> {
     _debounce = Timer(const Duration(milliseconds: 600), _parse);
   }
 
+  /// 把候选跳转地址套到解析结果上：只有 1 条就直接填上；多条时默认用第一条，并在页面上列出来让用户选
+  void _applyCandidates(ParsedVideoLink result, List<AppLinkCandidate> candidates) {
+    if (candidates.isEmpty) {
+      _appCandidates = const <AppLinkCandidate>[];
+      _selectedCandidate = 0;
+      _parsed = result;
+      return;
+    }
+    _appCandidates = candidates.length > 1 ? candidates : const <AppLinkCandidate>[];
+    _selectedCandidate = 0;
+    _parsed = ParsedVideoLink(
+      platform: result.platform,
+      videoId: result.videoId,
+      appId: result.appId,
+      appLink: candidates.first.url,
+      appPackage: candidates.first.package,
+      resolvedUrl: result.resolvedUrl,
+      rawUrl: result.rawUrl,
+    );
+  }
+
+  void _selectCandidate(int index) {
+    if (index < 0 || index >= _appCandidates.length) return;
+    final cur = _parsed;
+    if (cur == null) return;
+    final chosen = _appCandidates[index];
+    setState(() {
+      _selectedCandidate = index;
+      _parsed = ParsedVideoLink(
+        platform: cur.platform,
+        videoId: cur.videoId,
+        appId: cur.appId,
+        appLink: chosen.url,
+        appPackage: chosen.package,
+        resolvedUrl: cur.resolvedUrl,
+        rawUrl: cur.rawUrl,
+      );
+    });
+    _toast('已选用这条跳转地址');
+  }
+
   Future<void> _parse() async {
     if (!mounted) return;
     final text = _linkController.text.trim();
@@ -161,44 +208,38 @@ class _VideoEditPageState extends State<VideoEditPage> {
       setState(() {
         _linkState = _LinkState.idle;
         _parsed = null;
+        _appCandidates = const <AppLinkCandidate>[];
+        _selectedCandidate = 0;
       });
       return;
     }
 
     setState(() => _linkState = _LinkState.parsing);
 
-    var result = await VideoPlatforms.parse(text);
+    final result = await VideoPlatforms.parse(text);
 
     // 规则内没拿到 App 直达链接（规则外的网页，或微博 / 视频号这类没有稳定深链的平台）：
-    // 抓一次页面，从 HTML 里找唤起 App 的线索（al:android:url、intent://、meta refresh、xxx:// 等）
+    // 抓一次页面，按多种规则找唤起 App 的线索，拿到所有候选
+    var candidates = const <AppLinkCandidate>[];
     if (result.hasUrl && !result.hasAppLink) {
-      final pageLink = await VideoPlatforms.extractPageAppLink(result.resolvedUrl ?? result.rawUrl!);
-      if (pageLink != null) {
-        result = ParsedVideoLink(
-          platform: result.platform,
-          videoId: result.videoId,
-          appId: result.appId,
-          appLink: pageLink.appLink,
-          appPackage: pageLink.appPackage,
-          resolvedUrl: result.resolvedUrl,
-          rawUrl: result.rawUrl,
-        );
-      }
+      candidates = await VideoPlatforms.extractPageAppLinks(result.resolvedUrl ?? result.rawUrl!);
     }
 
     if (!mounted || seq != _parseSeq) return;
     setState(() {
       if (result.hasUrl) {
-        _parsed = result;
+        _applyCandidates(result, candidates);
         _linkState = _LinkState.parsed;
       } else {
         _parsed = null;
+        _appCandidates = const <AppLinkCandidate>[];
+        _selectedCandidate = 0;
         _linkState = _LinkState.failed;
       }
     });
   }
 
-  /// 手动「尝试识别跳转地址」：重新解析一遍（含短链/落地页/页面里的唤起线索），尽量挖出 App 直达链接
+  /// 手动「尝试识别跳转地址」：重新解析一遍（含短链/落地页/页面里的各种唤起线索），尽量挖出 App 直达链接
   Future<void> _tryDetectAppLink() async {
     if (_detecting) return;
     final text = _linkController.text.trim();
@@ -206,32 +247,26 @@ class _VideoEditPageState extends State<VideoEditPage> {
     setState(() => _detecting = true);
     final seq = ++_parseSeq;
 
-    var result = await VideoPlatforms.parse(text);
+    final result = await VideoPlatforms.parse(text);
+    var candidates = const <AppLinkCandidate>[];
     if (result.hasUrl && !result.hasAppLink) {
-      final pageLink = await VideoPlatforms.extractPageAppLink(result.resolvedUrl ?? result.rawUrl!);
-      if (pageLink != null) {
-        result = ParsedVideoLink(
-          platform: result.platform,
-          videoId: result.videoId,
-          appId: result.appId,
-          appLink: pageLink.appLink,
-          appPackage: pageLink.appPackage,
-          resolvedUrl: result.resolvedUrl,
-          rawUrl: result.rawUrl,
-        );
-      }
+      candidates = await VideoPlatforms.extractPageAppLinks(result.resolvedUrl ?? result.rawUrl!);
     }
 
     if (!mounted || seq != _parseSeq) return;
     setState(() {
       _detecting = false;
       if (result.hasUrl) {
-        _parsed = result;
+        _applyCandidates(result, candidates);
         _linkState = _LinkState.parsed;
       }
     });
-    if (result.hasAppLink) {
-      _toast('已识别到 App 直达链接：${result.appLink}');
+    if (candidates.length > 1) {
+      _toast('识别到 ${candidates.length} 个跳转地址，请在下方选一个');
+    } else if (candidates.isNotEmpty) {
+      _toast('已识别到 App 直达链接：${candidates.first.url}');
+    } else if (result.hasAppLink) {
+      _toast('当前链接的 App 直达地址：${result.appLink}');
     } else {
       _toast('没找到可用的 App 跳转地址，保存后点开会交给系统处理');
     }
@@ -631,11 +666,16 @@ class _VideoEditPageState extends State<VideoEditPage> {
     if (parsed == null) return const SizedBox.shrink();
 
     if (parsed.hasAppLink) {
+      final pkg = parsed.appPackage;
+      final pkgTip = (pkg != null && pkg.isNotEmpty) ? '（包名 $pkg）' : '';
+      final text = parsed.platform == VideoPlatforms.generic
+          ? '已识别到 App 跳转地址，点开优先直达对应 App$pkgTip\n${parsed.appLink}'
+          : '已识别：${parsed.label} · 已获取 App 直达链接，点开直接进${parsed.label}\n${parsed.appLink}';
       return _banner(
         AppColors.greenSoft,
         AppColors.green,
         const Icon(Icons.check_circle_rounded, size: 16, color: AppColors.green),
-        '已识别：${parsed.label} · 已获取 App 直达链接，点开直接进${parsed.label}\n${parsed.appLink}',
+        text,
       );
     }
     if (parsed.platform != VideoPlatforms.generic) {
@@ -652,6 +692,89 @@ class _VideoEditPageState extends State<VideoEditPage> {
       const Icon(Icons.public_rounded, size: 16, color: AppColors.amber),
       '这是普通网页链接 · 点开会优先交给对应 App，没有时用浏览器打开',
     );
+  }
+
+  /// 识别到多条候选跳转地址时列出来让用户单选（只有 1 条时不会显示）
+  List<Widget> _buildCandidateSection() {
+    if (_appCandidates.length < 2) return const <Widget>[];
+    return <Widget>[
+      const SizedBox(height: 10),
+      Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.cardBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 12, 4),
+              child: Text(
+                '识别到 ${_appCandidates.length} 个跳转地址，选一个要用的',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.ink),
+              ),
+            ),
+            ...List<Widget>.generate(_appCandidates.length, (i) {
+              final c = _appCandidates[i];
+              final selected = i == _selectedCandidate;
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => _selectCandidate(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                          size: 18,
+                          color: selected ? AppColors.primary : AppColors.sub,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              c.source,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: selected ? AppColors.primary : AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              c.url,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, height: 1.35, color: AppColors.sub),
+                            ),
+                            if (c.package != null && c.package!.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  '包名 ${c.package}',
+                                  style: const TextStyle(fontSize: 11, color: AppColors.sub),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    ];
   }
 
   Widget _buildBottomBar(bool isEditing) {
@@ -759,6 +882,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                       if (_linkState != _LinkState.idle) ...[
                         const SizedBox(height: 10),
                         _buildParseBanner(),
+                        ..._buildCandidateSection(),
                       ],
                       if (_parsed != null && _parsed!.hasUrl && !_parsed!.hasAppLink) ...[
                         const SizedBox(height: 8),

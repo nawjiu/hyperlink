@@ -55,6 +55,20 @@ class PageAppLink {
   final String? appPackage;
 }
 
+/// 一条候选的 App 跳转地址（不同的识别规则挖出来的，用户在添加页里选一个用）
+class AppLinkCandidate {
+  const AppLinkCandidate({required this.url, this.package, required this.source});
+
+  /// App 直达链接或 intent:// 地址
+  final String url;
+
+  /// 目标 App 包名（有就带着，打开时点名启动）
+  final String? package;
+
+  /// 这条地址的来源说明（展示给用户看，方便判断选哪条）
+  final String source;
+}
+
 /// 各平台的识别规则、App 深链、网页地址。
 ///
 /// 通用策略（目标：尽量直达对应 App，不行才用浏览器）：
@@ -394,6 +408,11 @@ class VideoPlatforms {
 
     // 只有一串 BV 号、没有任何链接的情况
     if (rawUrl == null) {
+      // 输入本身就是 App 自定义 scheme / intent:// 地址（没有 http 链接）
+      final direct = _findDirectAppLink(text);
+      if (direct != null) {
+        return ParsedVideoLink(platform: generic, appLink: direct, rawUrl: direct);
+      }
       final bv = _bvReg.firstMatch(text);
       if (bv != null) {
         final id = bv.group(0)!;
@@ -612,19 +631,34 @@ class VideoPlatforms {
     'alipays', 'alipay', 'alipayqr', 'alipayhk', 'unionpay',
   };
 
-  /// 规则外的普通网页：抓一次页面，从 HTML 里找"唤起 App"的线索。
-  /// 依次看：al:android:url 元信息 → intent:// 地址 → meta refresh → 页面里的自定义 scheme 链接。
-  static Future<PageAppLink?> extractPageAppLink(String url) async {
+  /// 规则外的普通网页：抓一次页面，从 HTML 里按多种规则找"唤起 App"的线索，返回所有候选（已去重、按可信度排序）。
+  ///
+  /// 识别规则依次为：
+  /// 1. `<meta property="al:android:url">` + `al:android:package`（App Links 官方声明）
+  /// 2. `<link rel="alternate" href="android-app://包名/...">`（App Links 另一种声明）
+  /// 3. 京东页面专用：`openApp.jdMobile://` + 页面里的 `skuId` 拼完整深链
+  /// 4. 页面里的 `intent://...#Intent;...;end` 地址（可取 package）
+  /// 5. `<meta http-equiv="refresh" content="...url=xxx://...">`
+  /// 6. 页面内联脚本 / 按钮 / JSON 里出现的所有自定义 scheme 链接（`xxx://...`）
+  /// 7. 页面只声明了目标包名（`al:android:package`）时，用当前网页地址 + 包名作为兜底候选
+  static Future<List<AppLinkCandidate>> extractPageAppLinks(String url) async {
     final client = http.Client();
     try {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
-      if (page == null) return null;
-      return _parsePageAppLink(page.html, page.finalUri);
+      if (page == null) return const <AppLinkCandidate>[];
+      return _parsePageAppLinks(page.html, page.finalUri);
     } catch (_) {
-      return null;
+      return const <AppLinkCandidate>[];
     } finally {
       client.close();
     }
+  }
+
+  /// 兼容旧调用：只要第一条候选
+  static Future<PageAppLink?> extractPageAppLink(String url) async {
+    final list = await extractPageAppLinks(url);
+    if (list.isEmpty) return null;
+    return PageAppLink(appLink: list.first.url, appPackage: list.first.package);
   }
 
   static Future<({String html, String finalUri})?> _fetchHtml(http.Client client, String url) async {
@@ -658,12 +692,12 @@ class VideoPlatforms {
         } catch (_) {}
         return null;
       }
-      // 只看前 200KB 就够了（meta / 内联脚本 / 唤起按钮都在头部区域）
+      // 最多读 500KB（meta / 内联脚本 / 唤起按钮可能分布在页面各处，京东详情页的关键脚本就在 200KB 之后）
       final bytes = <int>[];
       try {
         await for (final chunk in response.stream.timeout(const Duration(seconds: 8))) {
           bytes.addAll(chunk);
-          if (bytes.length >= 200 * 1024) break;
+          if (bytes.length >= 500 * 1024) break;
         }
       } catch (_) {
         // 读一半超时也用已拿到的内容
@@ -674,11 +708,24 @@ class VideoPlatforms {
     return null;
   }
 
-  static PageAppLink? _parsePageAppLink(String html, String baseUri) {
+  /// 从页面 HTML 里解析所有可用的 App 跳转候选（最多 8 条，按可信度排序、按 url 去重）
+  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri) {
+    final out = <AppLinkCandidate>[];
+    final seen = <String>{};
+    String? metaPackage;
+
+    void add(String url, String? pkg, String source) {
+      if (out.length >= 8) return;
+      final u = url.trim();
+      if (u.isEmpty || u.length > 800) return;
+      final key = u.toLowerCase();
+      if (!seen.add(key)) return;
+      out.add(AppLinkCandidate(url: u, package: _sanitizePackage(pkg) ?? metaPackage, source: source));
+    }
+
     // 1) <meta> 标签：al:android:url / al:android:package / http-equiv=refresh
     String? metaAppUrl;
-    String? metaPackage;
-    String? metaRefreshUrl;
+    final metaRefreshUrls = <String>[];
     for (final m in RegExp(r'<meta\b[^>]*>', caseSensitive: false).allMatches(html)) {
       final tag = m.group(0)!;
       final attrs = <String, String>{};
@@ -690,55 +737,116 @@ class VideoPlatforms {
       if (prop == 'al:android:url' && _isAppUrl(content)) {
         metaAppUrl ??= _cleanHtmlEntities(content.trim());
       }
-      if (prop == 'al:android:package') {
-        metaPackage ??= _sanitizePackage(content);
+      if (prop == 'al:android:package' && metaPackage == null) {
+        metaPackage = _sanitizePackage(content);
       }
       if ((attrs['http-equiv'] ?? '').toLowerCase() == 'refresh' && content.isNotEmpty) {
         final rm = RegExp(r'url\s*=\s*([^;\s]+)', caseSensitive: false).firstMatch(content);
         if (rm != null && _isAppUrl(rm.group(1)!)) {
-          metaRefreshUrl ??= _cleanHtmlEntities(rm.group(1)!);
+          metaRefreshUrls.add(_cleanHtmlEntities(rm.group(1)!.trim()));
         }
       }
     }
     if (metaAppUrl != null) {
-      return PageAppLink(appLink: metaAppUrl, appPackage: metaPackage);
+      add(metaAppUrl, metaPackage, '页面 meta 声明（al:android:url）');
     }
 
-    // 1.5) 京东页面：inteneUrl 只写了 openApp.jdMobile://virtual? 模板，params 由脚本拼；
+    // 2) <link rel="alternate" href="android-app://包名/https/host/path"> App Links 声明
+    for (final m in RegExp(r'<link\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final tag = m.group(0)!;
+      final rel = RegExp(r"""rel\s*=\s*["']([^"']*)["']""", caseSensitive: false).firstMatch(tag)?.group(1)?.toLowerCase() ?? '';
+      if (!rel.contains('alternate')) continue;
+      final href = RegExp(r"""href\s*=\s*["']([^"']*)["']""", caseSensitive: false).firstMatch(tag)?.group(1)?.trim();
+      if (href == null || !href.toLowerCase().startsWith('android-app://')) continue;
+      final parsed = _androidAppUriToLink(_cleanHtmlEntities(href));
+      if (parsed != null) {
+        add(parsed.url, parsed.package, '页面 App Links 声明（android-app://）');
+      }
+    }
+
+    // 3) 京东页面：inteneUrl 只写了 openApp.jdMobile://virtual? 模板，params 由脚本拼；
     // 这里从页面里找 skuId 自己拼完整深链，避免拿到空壳地址
     if (RegExp(r'openApp\.jd[Mm]obile://', caseSensitive: false).hasMatch(html)) {
-      final skuMatch = RegExp(r'''skuId['"]?\s*[:=]\s*['"]?(\d{5,})''').firstMatch(html);
+      final skuMatch = RegExp(r"""skuId['"]?\s*[:=]\s*['"]?(\d{5,})""").firstMatch(html);
       if (skuMatch != null) {
-        return PageAppLink(
-          appLink: jdProductLink(skuMatch.group(1)!),
-          appPackage: 'com.jingdong.app.mall',
-        );
+        add(jdProductLink(skuMatch.group(1)!), 'com.jingdong.app.mall', '京东商品深链（按页面 skuId 拼出）');
       }
     }
 
-    // 2) intent://...#Intent;scheme=...;package=...;end
-    final intentMatch = RegExp(r"""intent://[^\s"'<>\\]+""", caseSensitive: false).firstMatch(html);
-    if (intentMatch != null) {
-      final intentUri = _cleanHtmlEntities(intentMatch.group(0)!);
-      if (intentUri.contains('#Intent;')) {
-        final pm = RegExp(r'[;?&]package=([A-Za-z0-9_.]+)').firstMatch(intentUri);
-        return PageAppLink(appLink: intentUri, appPackage: _sanitizePackage(pm?.group(1)));
-      }
+    // 4) intent://...#Intent;scheme=...;package=...;end
+    for (final m in RegExp(r'''intent://[^\s"'<>\\]+''', caseSensitive: false).allMatches(html)) {
+      final intentUri = _cleanHtmlEntities(m.group(0)!);
+      if (!intentUri.contains('#Intent;')) continue;
+      final pm = RegExp(r'[;?&]package=([A-Za-z0-9_.]+)').firstMatch(intentUri);
+      add(intentUri, pm?.group(1), '页面 intent:// 地址');
     }
 
-    // 3) meta refresh 里的自定义 scheme
-    if (metaRefreshUrl != null) return PageAppLink(appLink: metaRefreshUrl);
+    // 5) meta refresh 里的自定义 scheme
+    for (final u in metaRefreshUrls) {
+      add(u, metaPackage, '页面 meta refresh 跳转');
+    }
 
-    // 4) 页面里出现的自定义 scheme 链接（href="xxx://..." / location.href='xxx://...' / =xxx://...）
+    // 6) 页面内联脚本 / 按钮 / JSON 里出现的所有自定义 scheme 链接
+    //    （href="xxx://..." / location.href='xxx://...' / "deeplink":"xxx://..." / =xxx://...）
     final schemeReg = RegExp(r"""["'=(]\s*([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://([^\s"'<>\\)]{2,300})""");
     for (final m in schemeReg.allMatches(html)) {
-      final scheme = m.group(1)!.toLowerCase();
-      if (_reservedSchemes.contains(scheme)) continue;
-      if (scheme.length < 3) continue;
-      final candidate = _cleanHtmlEntities('$scheme://${m.group(2)!}');
-      if (candidate.length > 500) continue;
+      final schemeRaw = m.group(1)!;
+      final schemeLower = schemeRaw.toLowerCase();
+      if (_reservedSchemes.contains(schemeLower)) continue;
+      if (schemeLower.length < 3) continue;
+      final candidate = _cleanHtmlEntities('$schemeRaw://${m.group(2)!}');
+      if (candidate.length > 800) continue;
       if (!_hasAppLinkPayload(candidate)) continue;
-      return PageAppLink(appLink: candidate);
+      add(candidate, metaPackage, '页面里的唤起链接（$schemeRaw://）');
+      if (out.length >= 8) break;
+    }
+
+    // 7) 页面只声明了目标包名（al:android:package）但没给出深链：把当前网页地址作为候选，点名包名打开
+    if (out.isEmpty && metaPackage != null) {
+      final base = baseUri.trim();
+      if (base.startsWith('http://') || base.startsWith('https://')) {
+        add(base, metaPackage, '页面声明了目标 App 包名，用当前网页地址点名打开');
+      }
+    }
+    return out;
+  }
+
+  /// 把 `android-app://包名/https/example.com/path?x=1` 或 `android-app://包名/自定义scheme/path` 还原成普通链接 + 包名
+  static ({String url, String? package})? _androidAppUriToLink(String raw) {
+    const prefix = 'android-app://';
+    if (raw.length <= prefix.length || !raw.toLowerCase().startsWith(prefix)) return null;
+    final rest = raw.substring(prefix.length);
+    final slash = rest.indexOf('/');
+    if (slash <= 0) return null;
+    final pkg = _sanitizePackage(rest.substring(0, slash));
+    final after = rest.substring(slash + 1);
+    final second = after.indexOf('/');
+    if (second <= 0) return null;
+    final targetScheme = after.substring(0, second).toLowerCase();
+    final tail = after.substring(second + 1);
+    if (tail.isEmpty) return null;
+    if (targetScheme == 'http' || targetScheme == 'https') {
+      return (url: '$targetScheme://$tail', package: pkg);
+    }
+    final url = '$targetScheme://$tail';
+    if (!_hasAppLinkPayload(url)) return null;
+    return (url: url, package: pkg);
+  }
+
+  /// 用户直接把 App 自定义 scheme / intent:// 地址粘进来（没有 http 链接）时，从文字里揪出来
+  static String? _findDirectAppLink(String text) {
+    final reg = RegExp(r'''intent://[^\s"'<>]+|[a-zA-Z][a-zA-Z0-9+.\-]{1,24}://[^\s"'<>]+''');
+    for (final m in reg.allMatches(text)) {
+      final raw = _cleanHtmlEntities(m.group(0)!);
+      final lower = raw.toLowerCase();
+      if (lower.startsWith('intent://')) {
+        if (raw.contains('#Intent;')) return raw;
+        continue;
+      }
+      final scheme = raw.substring(0, raw.indexOf('://')).toLowerCase();
+      if (_reservedSchemes.contains(scheme)) continue;
+      if (!_hasAppLinkPayload(raw)) continue;
+      return raw;
     }
     return null;
   }
