@@ -21,11 +21,11 @@ class ImportOutcome {
 class CollectionProvider extends ChangeNotifier {
   final DatabaseHelper _db = DatabaseHelper.instance;
 
-  List<Category> _categories = <Category>[];
+  List<VideoCategory> _categories = <VideoCategory>[];
   bool _loading = true;
   int _categorySeq = 0;
 
-  List<Category> get categories => _categories;
+  List<VideoCategory> get categories => _categories;
   bool get loading => _loading;
 
   int get totalVideos => _categories.fold<int>(0, (sum, c) => sum + c.videoCount);
@@ -54,7 +54,7 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
-  Category? categoryById(int id) {
+  VideoCategory? categoryById(int id) {
     for (final c in _categories) {
       if (c.id == id) return c;
     }

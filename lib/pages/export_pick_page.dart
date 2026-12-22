@@ -7,7 +7,7 @@ import '../models/category.dart';
 class ExportPickPage extends StatefulWidget {
   const ExportPickPage({super.key, required this.categories});
 
-  final List<Category> categories;
+  final List<VideoCategory> categories;
 
   @override
   State<ExportPickPage> createState() => _ExportPickPageState();
@@ -16,7 +16,7 @@ class ExportPickPage extends StatefulWidget {
 class _ExportPickPageState extends State<ExportPickPage> {
   final Set<int> _selected = <int>{};
 
-  List<Category> get _selectable => widget.categories.where((c) => c.videoCount > 0).toList();
+  List<VideoCategory> get _selectable => widget.categories.where((c) => c.videoCount > 0).toList();
 
   int get _selectableCount => _selectable.length;
 

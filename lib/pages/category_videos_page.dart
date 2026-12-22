@@ -15,7 +15,7 @@ import 'video_edit_page.dart';
 class CategoryVideosPage extends StatefulWidget {
   const CategoryVideosPage({super.key, required this.category});
 
-  final Category category;
+  final VideoCategory category;
 
   @override
   State<CategoryVideosPage> createState() => _CategoryVideosPageState();

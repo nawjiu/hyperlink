@@ -75,7 +75,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   // ------------------------------------------------------------ 分类操作
 
-  Future<void> _openCategory(Category category) async {
+  Future<void> _openCategory(VideoCategory category) async {
     _searchFocus.unfocus();
     final provider = context.read<CollectionProvider>();
     await Navigator.of(context).push<void>(
@@ -97,7 +97,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
   }
 
   /// 新建分类 / 重命名分类 共用一个输入框弹窗
-  Future<void> _showCategoryDialog({Category? editing}) async {
+  Future<void> _showCategoryDialog({VideoCategory? editing}) async {
     final controller = TextEditingController(text: editing?.name ?? '');
     String? error;
     final provider = context.read<CollectionProvider>();
@@ -189,7 +189,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
     controller.dispose();
   }
 
-  Future<void> _deleteCategory(Category category) async {
+  Future<void> _deleteCategory(VideoCategory category) async {
     final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
     final count = category.videoCount;
@@ -224,7 +224,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
     messenger.showSnackBar(SnackBar(content: Text('已删除分类「${category.name}」')));
   }
 
-  Future<void> _showCategoryActions(Category category) async {
+  Future<void> _showCategoryActions(VideoCategory category) async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
@@ -611,7 +611,7 @@ class _CategoryTile extends StatelessWidget {
     required this.onMore,
   });
 
-  final Category category;
+  final VideoCategory category;
   final ({Color bg, Color fg}) palette;
   final VoidCallback onTap;
   final VoidCallback onMore;

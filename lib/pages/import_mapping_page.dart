@@ -24,7 +24,7 @@ class ImportMappingPage extends StatefulWidget {
   });
 
   final List<ImportSourceCategory> sourceCategories;
-  final List<Category> existing;
+  final List<VideoCategory> existing;
 
   /// true 时下一步是勾选视频（部分导入）
   final bool isPartial;
@@ -55,7 +55,7 @@ class _ImportMappingPageState extends State<ImportMappingPage> {
     }
   }
 
-  Category? _findExisting(String name) {
+  VideoCategory? _findExisting(String name) {
     final key = name.trim().toLowerCase();
     for (final c in widget.existing) {
       if (c.name.trim().toLowerCase() == key) return c;

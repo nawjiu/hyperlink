@@ -67,7 +67,7 @@ class DatabaseHelper {
   // ------------------------------------------------------------ 分类
 
   /// 全部分类（带各自视频数量），按创建顺序排
-  Future<List<Category>> queryCategories() async {
+  Future<List<VideoCategory>> queryCategories() async {
     final db = await database;
     final rows = await db.rawQuery('''
       SELECT c.id, c.name, c.created_at,
@@ -75,7 +75,7 @@ class DatabaseHelper {
       FROM $_catTable c
       ORDER BY c.created_at ASC, c.id ASC
     ''');
-    return rows.map(Category.fromMap).toList();
+    return rows.map(VideoCategory.fromMap).toList();
   }
 
   Future<int> insertCategory(String name, {int? createdAt}) async {

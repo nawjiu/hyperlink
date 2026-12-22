@@ -275,7 +275,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
     final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
 
-    final created = await showDialog<Category?>(
+    final created = await showDialog<VideoCategory?>(
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
@@ -294,7 +294,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
               if (dialogContext.mounted) {
                 Navigator.pop(
                   dialogContext,
-                  Category(id: id, name: name, createdAt: DateTime.now().millisecondsSinceEpoch),
+                  VideoCategory(id: id, name: name, createdAt: DateTime.now().millisecondsSinceEpoch),
                 );
               }
             }
@@ -480,7 +480,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
 
   // ------------------------------------------------------------ 界面
 
-  InputDecoration _inputDecoration({required String hint, String? errorText, int? maxLines}) {
+  InputDecoration _inputDecoration({required String hint, String? errorText}) {
     OutlineInputBorder border(Color color, double width) => OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: color, width: width),
