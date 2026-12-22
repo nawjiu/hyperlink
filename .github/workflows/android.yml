@@ -111,20 +111,16 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.8.0）
-            - **修复系统 App Links 匹配拿不到结果的关键问题**：Manifest 的 `<queries>` 里之前给 scheme 加了 `android:host="*"`，
-              通配 host 在包可见性匹配中匹配不到「具体域名」的 App Links 声明，导致系统级 `resolve` 几乎总是返回空。
-              现在改为标准的 `<data android:scheme="https"/>`（以及 http 和各 App scheme）不带 host 的写法，
-              系统里已安装 App 声明能打开的网址（也就是浏览器显示「在 App 中打开 / 用其他应用打开」的情况）可以直接匹配到
-            - **3xx 直接跳到 App scheme / intent:// 的情况**：页面或短链服务器 302 到 `xxx://` 时，旧逻辑会直接报错，
-              现在识别为跳转地址（等价于浏览器遇到它的弹窗行为）
-            - **WebView 运行时探针加强**：挂钩 `window.open`、`location.assign/replace`、MutationObserver 监听动态插入的
-              `href/src/data-*` 属性；自动点击覆盖文字与 `id/class`（openApp 等）匹配的「打开 App」元素，最多 6 个、两轮点击；
-              页面加载后按 0.9s / 1.7s / 2.4s / 4.3s 多轮收集
-            - **新增「复制诊断」**：识别失败时，编辑页「尝试识别跳转地址」旁边出现「复制诊断」按钮，
-              复制出的内容只有各层识别结果的数量/状态（http 是否成功、系统匹配包名、静态候选数、探针是否完成/点击次数/抓到几条/都是什么 scheme），
-              **不含链接原文**，可以直接发出来帮助定位
-            - 其余功能不变
+            ### 本版内容（v3.9.0）
+            - **探针点击与捕获加强**：点击范围扩到文字/alt/class/id 匹配（打开/前往/APP/客户端/应用/立即打开、openapp 等），
+              最多 10 个元素、三轮点击（1.6s / 2.9s / 4.1s）；同时扫描/点击同源 iframe 内的元素；
+              MutationObserver + window.open + location.assign/replace 的挂钩继续保留；总时长延长到 20s
+            - **系统解析 `resolve` 加强并返回明细**：同时用「带 BROWSABLE / 不带 category / DEFAULT+BROWSABLE」三种查询，
+              返回 `{packages, allCount, browsers, error}`，避免只查一种写法时漏掉 App
+            - **诊断信息更细（仍不含链接原文）**：`sys=0(all:12,br:12)` 能看出系统到底返回了几个应用、几个是浏览器；
+              探针会带 `raw:https:30,abc:2`（抓到的 scheme 分布）、`lbl:打开APP`（点到了什么按钮的文字）、
+              `fr:0`（iframe 数量）、`keep:0`（过滤后保留几条）
+            - 其余同 v3.8.0（queries 修复、3xx 跳 scheme、多条候选选择、京东等内置规则、固定签名）
 
             > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
           files: dist/*.apk

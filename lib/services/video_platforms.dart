@@ -642,17 +642,25 @@ class VideoPlatforms {
   static const String _wechatUa =
       'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.40.2420(0x28002837) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
 
-  /// 问系统：这个网址在手机上能被哪些「非浏览器」App 打开。
+  /// 问系统：这个网址在手机上能被哪些「非浏览器」App 打开，同时返回系统原始计数（诊断用）。
   /// 浏览器里那句「在 App 中打开 / 用其他应用打开」靠的就是 Android 的 App Links 匹配，这里走同一套机制拿包名。
-  static Future<List<String>> _resolveSystemApps(String url) async {
+  static Future<({List<String> packages, String diag})> _resolveSystemAppsInfo(String url) async {
     try {
-      final res = await _launcherChannel.invokeMethod<List<Object?>>('resolve', <String, Object?>{'url': url});
-      if (res == null) return const <String>[];
-      return res.whereType<String>().where((e) => e.isNotEmpty).take(3).toList(growable: false);
-    } catch (_) {
-      return const <String>[];
+      final res = await _launcherChannel.invokeMethod<Map<Object?, Object?>>('resolve', <String, Object?>{'url': url});
+      if (res == null) return (packages: const <String>[], diag: 'null');
+      final raw = res['packages'];
+      var packages = const <String>[];
+      if (raw is List) {
+        packages = raw.whereType<String>().where((e) => e.isNotEmpty).take(3).toList(growable: false);
+      }
+      final diag = 'all:${res['allCount'] ?? '?'},br:${res['browsers'] ?? '?'}${res['error'] != null ? ',err:${res['error']}' : ''}';
+      return (packages: packages, diag: diag);
+    } catch (e) {
+      return (packages: const <String>[], diag: 'err:${e.runtimeType}');
     }
   }
+
+  static Future<List<String>> _resolveSystemApps(String url) async => (await _resolveSystemAppsInfo(url)).packages;
 
   static List<AppLinkCandidate> _systemCandidates(String url, List<String> packages) {
     return <AppLinkCandidate>[
@@ -689,6 +697,13 @@ class VideoPlatforms {
         }
       }
       final buffer = StringBuffer('probe=fin:${stats['pageFinished']},clk:${stats['clicks']},cap:${stats['capCount'] ?? 0},lnk:${stats['linksCount'] ?? (rawLinks is List ? rawLinks.length : 0)}');
+      if (stats['schemes'] != null) buffer.write(',raw:${stats['schemes']}');
+      if (stats['clicked'] != null) {
+        final label = stats['clicked']!.replaceAll('|', '/').replaceAll('\n', ' ');
+        buffer.write(',lbl:${label.length > 40 ? label.substring(0, 40) : label}');
+      }
+      if (stats['frames'] != null) buffer.write(',fr:${stats['frames']}');
+      buffer.write(',keep:${out.length}');
       if (schemes.isNotEmpty) buffer.write(',sch:${schemes.join('/')}');
       if (stats['error'] != null) buffer.write(',err:${stats['error']}');
       if (stats['busy'] != null) buffer.write(',busy');
@@ -730,9 +745,10 @@ class VideoPlatforms {
     try {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
       final finalUri = page?.finalUri ?? url;
-      final systemPackages = await _resolveSystemApps(finalUri);
+      final sysInfo = await _resolveSystemAppsInfo(finalUri);
+      final systemPackages = sysInfo.packages;
       diag.add('http=${page == null ? 'fail' : page.html.length}');
-      diag.add('sys=${systemPackages.length}${systemPackages.isEmpty ? '' : '[${systemPackages.join(',')}]'}');
+      diag.add('sys=${systemPackages.length}(${sysInfo.diag})${systemPackages.isEmpty ? '' : '[${systemPackages.join(',')}]'}');
 
       if (page == null) {
         var fallback = _systemCandidates(finalUri, systemPackages);

@@ -116,26 +116,41 @@ class MainActivity : FlutterActivity() {
             p.contains("firefox") || p == "com.tencent.mtt" || p == "com.ucmobile"
     }
 
-    private fun resolvePackages(url: String): List<String> {
-        return try {
-            val intent = if (url.startsWith("intent:")) {
+    private fun resolveDetailed(url: String): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        val apps = LinkedHashSet<String>()
+        val browsers = LinkedHashSet<String>()
+        val all = LinkedHashSet<String>()
+        try {
+            val base = if (url.startsWith("intent:")) {
                 Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
             } else {
                 Intent(Intent.ACTION_VIEW, Uri.parse(url))
             }
-            intent.addCategory(Intent.CATEGORY_BROWSABLE)
-            val list = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            val seen = LinkedHashSet<String>()
-            for (ri in list) {
-                val pkg = ri.activityInfo?.packageName ?: continue
-                if (pkg == packageName) continue
-                if (isBrowserPackage(pkg)) continue
-                seen.add(pkg)
+            val variants = listOf(
+                Intent(base).addCategory(Intent.CATEGORY_BROWSABLE),
+                Intent(base),
+                Intent(base).addCategory(Intent.CATEGORY_DEFAULT).addCategory(Intent.CATEGORY_BROWSABLE)
+            )
+            for (probeIntent in variants) {
+                val list = packageManager.queryIntentActivities(probeIntent, 0)
+                for (ri in list) {
+                    val pkg = ri.activityInfo?.packageName ?: continue
+                    all.add(pkg)
+                    if (pkg == packageName) continue
+                    if (isBrowserPackage(pkg)) browsers.add(pkg) else apps.add(pkg)
+                }
             }
-            seen.toList()
+            out["packages"] = apps.toList()
+            out["allCount"] = all.size
+            out["browsers"] = browsers.size
         } catch (e: Exception) {
-            emptyList()
+            out["packages"] = emptyList<String>()
+            out["allCount"] = 0
+            out["browsers"] = 0
+            out["error"] = e.javaClass.simpleName
         }
+        return out
     }
 
     private fun extractProbeLinks(text: String?, out: MutableSet<String>) {
@@ -158,6 +173,21 @@ class MainActivity : FlutterActivity() {
                 if (clicks >= 0) stats["clicks"] = clicks
                 val added = obj.optInt("added", -1)
                 if (added > 0) stats["lastAdded"] = added
+                val frames = obj.optInt("frames", -1)
+                if (frames >= 0) stats["frames"] = frames
+                val clicked = obj.optJSONArray("clicked")
+                if (clicked != null && clicked.length() > 0) {
+                    val labels = ArrayList<String>()
+                    for (i in 0 until clicked.length()) {
+                        val label = clicked.optString(i)
+                        if (label.isNotEmpty()) labels.add(label.take(24))
+                    }
+                    if (labels.isNotEmpty()) {
+                        val prev = stats["clicked"] as? String
+                        val merged = (prev ?: "") + (if (prev != null) "," else "") + labels.joinToString("/")
+                        stats["clicked"] = merged.take(120)
+                    }
+                }
                 val cap = obj.optJSONArray("cap")
                 if (cap != null) {
                     stats["capCount"] = (stats["capCount"] as? Int ?: 0) + cap.length()
@@ -200,6 +230,15 @@ class MainActivity : FlutterActivity() {
             web = null
             probing = false
             stats["linksCount"] = captured.size
+            val schemeCounts = LinkedHashMap<String, Int>()
+            for (u in captured) {
+                val idx = u.indexOf("://")
+                if (idx > 0) {
+                    val sc = u.substring(0, idx).lowercase()
+                    schemeCounts[sc] = (schemeCounts[sc] ?: 0) + 1
+                }
+            }
+            stats["schemes"] = if (schemeCounts.isEmpty()) "-" else schemeCounts.entries.joinToString(",") { it.key + ":" + it.value }
             result.success(mapOf("links" to captured.toList(), "stats" to stats))
         }
 
@@ -207,12 +246,12 @@ class MainActivity : FlutterActivity() {
         val hookJs = "(function(){try{if(window.__hlHooked)return;window.__hlHooked=true;window.__hlCap=window.__hlCap||[];window.__hlRec=function(u){try{if(typeof u==='string'&&u.length>2&&window.__hlCap.length<200)window.__hlCap.push(u);}catch(e){}};var _o=window.open;window.open=function(u){window.__hlRec(String(u));try{return _o?_o.apply(window,arguments):null;}catch(e){return null;}};try{var _a=Location.prototype.assign;Location.prototype.assign=function(u){window.__hlRec(String(u));return _a.call(this,u);};}catch(e){}try{var _r=Location.prototype.replace;Location.prototype.replace=function(u){window.__hlRec(String(u));return _r.call(this,u);};}catch(e){}try{var mo=new MutationObserver(function(ms){for(var i=0;i<ms.length&&i<60;i++){var m=ms[i];if(m.type==='attributes'&&m.target&&m.target.getAttribute){var v=m.target.getAttribute(m.attributeName);if(v)window.__hlRec(String(v).substring(0,500));}else if(m.addedNodes){for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n&&n.nodeType===1&&n.outerHTML)window.__hlRec(String(n.outerHTML).substring(0,1500));}}}});var start=function(){try{mo.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['href','src','data-url','data-href','data-scheme','data-deeplink','onclick']});}catch(e){}};if(document.documentElement)start();else document.addEventListener('DOMContentLoaded',start);}catch(e){}}catch(e){}})()"
 
         // 点一下页面里“打开App / 在App中打开 / 立即打开”之类的按钮，返回期间抓到的地址
-        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去).{0,8}(app|客户端|应用)|在.{0,6}(app|应用).{0,6}打开|立即打开|open\\s+in\\s+app|open\\s+app|下载.{0,4}(app|客户端)/i;var idre=/(open.?app|openapp|open_app|launch.?app|download.?app|go.?app|app.?open|open.?client)/i;var nodes=document.querySelectorAll('a,button,[role=button],[onclick],div,span');var count=0;for(var i=0;i<nodes.length&&count<8;i++){var el=nodes[i];if(!el)continue;if(el.children&&el.children.length>3)continue;var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();var attr=(el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-action')||'');var hit=(t.length>0&&t.length<=20&&re.test(t))||idre.test(attr);if(!hit||el.__hlClicked)continue;el.__hlClicked=true;try{el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(e){}try{el.click();}catch(e){}count++;}window.__hlClickCount=(window.__hlClickCount||0)+count;var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,added:count});}catch(e){return JSON.stringify({cap:[],clicks:0,added:0});}})()"
+        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去|进入|立即).{0,8}(app|客户端|应用|体验)|在.{0,6}(app|应用).{0,6}打开|立即打开|立即体验|下载.{0,6}(app|客户端)|app.{0,4}(内|中)?打开|open\\s+in\\s+app|open\\s+app|get\\s+the\\s+app/i;var idre=/(open.?app|openapp|open_app|launch.?app|download.?app|go.?app|app.?open|open.?client|openbtn|open-btn|jumpapp|jump_app)/i;var docs=[];try{docs.push(document);}catch(e){}try{for(var f=0;f<window.frames.length&&f<6;f++){try{var d=window.frames[f].document;if(d&&d.documentElement)docs.push(d);}catch(e){}}}catch(e){}var clicked=[];var count=0;for(var di=0;di<docs.length&&count<10;di++){var doc=docs[di];var nodes=doc.querySelectorAll('a,button,[role=button],[onclick],div,span,p,img,li');for(var i=0;i<nodes.length&&i<4000&&count<10;i++){var el=nodes[i];if(!el||el.__hlClicked)continue;if(el.children&&el.children.length>4)continue;var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t.length>28)t='';var attr=((el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-action')||'')+' '+(el.getAttribute('alt')||''));var hit=(t.length>0&&re.test(t))||re.test(attr)||idre.test(attr);if(!hit)continue;el.__hlClicked=true;var label=(t||attr||'?').replace(/\\s+/g,' ').substring(0,24);try{el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(e){}try{if(typeof el.click==='function')el.click();}catch(e){}clicked.push(label);count++;}}window.__hlClickCount=(window.__hlClickCount||0)+count;var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,added:count,clicked:clicked});}catch(e){return JSON.stringify({cap:[],clicks:0,added:0,clicked:[]});}})()"
 
         // 收集渲染后的 DOM 属性 / 整段 HTML（最多 300KB），交给 Kotlin 正则再筛
-        val collectJs = "(function(){try{var out=[];var attrs=['href','src','data-href','data-url','data-scheme','data-deeplink','data-link','data-appurl','onclick'];var els=document.querySelectorAll('a[href],[src],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[data-appurl],[onclick]');for(var i=0;i<els.length&&i<800;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute&&e.getAttribute(attrs[j]);if(v)out.push(String(v).substring(0,500));}}var html=document.documentElement?document.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,items:out});}catch(e){return JSON.stringify({cap:[],clicks:0,items:[]});}})()"
+        val collectJs = "(function(){try{var out=[];var attrs=['href','src','data-href','data-url','data-scheme','data-deeplink','data-link','data-appurl','data-action','onclick'];var docs=[];try{docs.push(document);}catch(e){}try{for(var f=0;f<window.frames.length&&f<6;f++){try{var d=window.frames[f].document;if(d&&d.documentElement)docs.push(d);}catch(e){}}}catch(e){}for(var di=0;di<docs.length;di++){var doc=docs[di];try{var els=doc.querySelectorAll('[href],[src],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[data-appurl],[data-action],[onclick]');for(var i=0;i<els.length&&i<900;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute&&e.getAttribute(attrs[j]);if(v)out.push(String(v).substring(0,500));}}var html=doc.documentElement?doc.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);}catch(e){}}var frames=0;try{frames=window.frames.length;}catch(e){}var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,items:out,frames:frames});}catch(e){return JSON.stringify({cap:[],clicks:0,items:[],frames:0});}})()"
 
-        main.postDelayed({ finish() }, 18000)
+        main.postDelayed({ finish() }, 20000)
         stats["started"] = true
         main.post {
             try {
@@ -254,7 +293,7 @@ class MainActivity : FlutterActivity() {
                         stats["pageFinished"] = true
                         if (softPosted || finished) return
                         softPosted = true
-                        // 多轮：先收集，再点按钮，再点一次，最后收集一次
+                        // 多轮：收集 → 点击 → 再点击 → 再点击 → 收集后结束
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
@@ -268,14 +307,21 @@ class MainActivity : FlutterActivity() {
                                 view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured, stats) }
                             } catch (_: Exception) {
                             }
-                        }, 1700)
+                        }, 1600)
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
                                 view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured, stats) }
                             } catch (_: Exception) {
                             }
-                        }, 3200)
+                        }, 2900)
+                        main.postDelayed({
+                            if (finished) return@postDelayed
+                            try {
+                                view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured, stats) }
+                            } catch (_: Exception) {
+                            }
+                        }, 4100)
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
@@ -286,7 +332,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {
                                 finish()
                             }
-                        }, 4300)
+                        }, 5300)
                     }
                 }
                 wv.webChromeClient = WebChromeClient()
@@ -342,7 +388,7 @@ class MainActivity : FlutterActivity() {
                         if (url.isNullOrEmpty()) {
                             result.success(emptyList<String>())
                         } else {
-                            result.success(resolvePackages(url))
+                            result.success(resolveDetailed(url))
                         }
                     }
                     "probe" -> {
