@@ -8,6 +8,7 @@ class ParsedVideoLink {
     required this.platform,
     this.videoId,
     this.appId,
+    this.appLink,
     this.resolvedUrl,
     this.rawUrl,
   });
@@ -21,6 +22,9 @@ class ParsedVideoLink {
   /// 平台 App 深链要用的辅助 id（目前用于 B 站：把 BV 号换成 av 数字号，`bilibili://video/{aid}` 最稳）
   final String? appId;
 
+  /// 添加时就算好的 App 直达链接（如 `bilibili://video/123456`），保存后点开直接用它
+  final String? appLink;
+
   /// 短链跟随跳转后的最终地址
   final String? resolvedUrl;
 
@@ -29,6 +33,7 @@ class ParsedVideoLink {
 
   bool get hasVideoId => videoId != null && videoId!.isNotEmpty;
   bool get hasUrl => rawUrl != null && rawUrl!.isNotEmpty;
+  bool get hasAppLink => appLink != null && appLink!.isNotEmpty;
 
   String get label => VideoPlatforms.label(platform);
   String get actionLabel => VideoPlatforms.actionLabel(platform);
@@ -139,6 +144,12 @@ class VideoPlatforms {
     if (platform == weibo) return const <String>['com.sina.weibo'];
     if (platform == wechat) return const <String>['com.tencent.mm'];
     return const <String>[];
+  }
+
+  /// 取第一个 App 深链候选（添加时保存到数据库的"App 直达链接"就是它）
+  static String? primaryAppLink(String platform, String? videoId, {String? appId}) {
+    final links = appLinks(platform, videoId, appId: appId);
+    return links.isEmpty ? null : links.first;
   }
 
   /// 平台网页版地址（用 ACTION_VIEW 发出，装了对应 App 且系统认可 App Links 时会直接用 App 打开）
@@ -276,6 +287,7 @@ class VideoPlatforms {
           platform: bilibili,
           videoId: id,
           appId: appId,
+          appLink: primaryAppLink(bilibili, id, appId: appId),
           rawUrl: 'https://www.bilibili.com/video/$id',
         );
       }
@@ -289,7 +301,13 @@ class VideoPlatforms {
     if (id == null && platform != generic) id = extractVideoId(platform, rawUrl);
     if (id != null) {
       final appId = await _resolveAppId(platform, id);
-      return ParsedVideoLink(platform: platform, videoId: id, appId: appId, rawUrl: rawUrl);
+      return ParsedVideoLink(
+        platform: platform,
+        videoId: id,
+        appId: appId,
+        appLink: primaryAppLink(platform, id, appId: appId),
+        rawUrl: rawUrl,
+      );
     }
 
     // 短链：联网跟随重定向
@@ -309,6 +327,7 @@ class VideoPlatforms {
           platform: effectivePlatform,
           videoId: resolvedId,
           appId: appId,
+          appLink: primaryAppLink(effectivePlatform, resolvedId, appId: appId),
           resolvedUrl: resolved,
           rawUrl: rawUrl,
         );

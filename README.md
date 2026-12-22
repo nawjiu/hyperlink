@@ -4,10 +4,10 @@
 
 - **不限于视频**：抖音、B 站、快手、小红书、微信视频号、YouTube、知乎、微博，以及任意网页、帖子、文章地址
 - **按分类收纳**：首页是分类列表，点进去就是该分类下的收藏；分类可新建、重命名、删除
-- **添加**：粘贴分享文字或网址 → 自动识别平台与内容 id（短链会联网跟跳转）→ 填标题 → 备注选填 → 保存
+- **添加**：粘贴分享文字或网址 → 自动识别平台与内容 id（短链会联网跟跳转）→ **同时算出并保存该平台的 App 直达链接**（如 `bilibili://video/123456`，编辑页会显示出来）→ 填标题 → 备注选填 → 保存。原始分享链接只作兜底
 - **备注**：卡片默认只显示一行备注，点整张卡片展开看全部，再点收起
 - **点开直达 App**：点卡片右侧的「去抖音看 / 去B站看 / 去知乎看 / 打开链接…」，按下面顺序逐级尝试：
-  1. **点名包名 + App 深链**（`android_intent_plus` 直接向 `tv.danmaku.bili` 等目标 App 发 Intent，不依赖 `canLaunchUrl` 可见性，不会被浏览器截走）
+  1. **点名包名 + App 直达链接**：用内置原生通道（`MainActivity.kt` 里的 `hyperlink/launcher`，约 30 行 Kotlin，不依赖三方插件）向 `tv.danmaku.bili` 等目标包发 `Intent.setPackage`，不依赖系统 App Links 校验，也不会被浏览器截走；优先用添加时存下的 `app_link`，老数据没有就现场拼
   2. 不点名包名直接发深链，交给系统
   3. 平台网页地址：先点名交给对应 App（走它自己的 App Links），再交给系统（App 优先、浏览器兜底）
   4. 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
@@ -29,10 +29,10 @@
 | 部分 | 选型 |
 |---|---|
 | 框架 | Flutter（一套代码，当前只出 Android 包） |
-| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v2 新增 `app_id` 列） |
+| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v3：`app_id` 存 B 站 av 号、`app_link` 存添加时算好的 App 直达链接） |
 | 状态管理 | provider |
 | 链接解析 | `http` 手动跟随短链 302，按平台正则提取内容 id；B 站额外用公开接口把 BV 号换成 av 号 |
-| 打开链接 | `android_intent_plus`（点名包名发 Intent）+ `url_launcher`（系统路由兜底） |
+| 打开链接 | 内置原生通道 `hyperlink/launcher`（点名包名发 Intent）+ `url_launcher`（系统路由兜底） |
 | 导出 / 分享 | `path_provider` + `share_plus`（调系统分享面板） |
 | 选择文件 | `file_picker` |
 
@@ -79,7 +79,7 @@ lib/
     video_card.dart              收藏卡片（点卡片展开备注，点按钮跳转）
     action_tile.dart             底部菜单小组件
 tool/
-  patch_android.py               CI 里给生成的 AndroidManifest 打补丁（应用名 Hyperlink、权限、queries）
+  patch_android.py               CI 里改 AndroidManifest（应用名 Hyperlink、权限、queries）并重写 MainActivity.kt（内置 launcher 原生通道）
   make_icon.py                   生成 assets/icon/icon.png（链环图标，需要 Pillow）
 .github/workflows/android.yml    打 tag 自动云编译 APK（按 ABI 拆分）并发布 Release
 ```
@@ -112,8 +112,9 @@ GitHub Actions 会自动：生成 android 工程 → 打补丁 → 生成图标 
           "title": "这个帖子讲得很清楚",
           "note": "第 3 段有清单",
           "platform": "zhihu",
-          "videoId": "answer:123456",
+          "videoId": "answer:456",
           "appId": null,
+          "appLink": "zhihu://answers/456",
           "rawLink": "https://www.zhihu.com/question/123/answer/456",
           "resolvedUrl": null,
           "createdAt": 1766400000000

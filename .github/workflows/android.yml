@@ -90,12 +90,16 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.0.1）
-            - **修复 B 站链接仍跳浏览器**：打开方式升级为 Android Intent **点名包名**（如 `tv.danmaku.bili`）直接发给 B 站 App，
-              不再依赖系统的 `canLaunchUrl` 可见性判断；B 站按 `bilibili://video/{av号}` → `bilibili://video/{BV号}` →
-              点名 App 打开 bilibili 网页 → 系统路由 依次尝试；老收藏没存 av 号时会现场补查一次
-            - 同一套「点名包名 + 网页地址交给对应 App」逻辑也覆盖 抖音 / 快手 / 小红书 / 知乎 / 微博 / YouTube / 微信
-            - `<queries>` 补全 `android:host="*"`，提升各机型对 App 深链的识别率
+            ### 本版内容（v3.0.2）
+            - **修复 B 站等 App 先跳浏览器的问题**：应用内置了一个小型原生通道，打开链接时用 Android Intent **点名包名**
+              （B 站 `tv.danmaku.bili`、快手 `com.smile.gifmaker`、小红书 `com.xingin.xhs`、知乎 `com.zhihu.android`、
+              微博 `com.sina.weibo`、抖音 `com.ss.android.ugc.aweme`、YouTube `com.google.android.youtube`、微信 `com.tencent.mm`）
+              把深链直接发给对应 App，不依赖系统的 App Links 校验，也不会被浏览器截走
+            - **添加时就保存「App 直达链接」**：粘贴分享文字后自动算出 `bilibili://video/{av号}`、`kwai://work/{id}`、
+              `xhsdiscover://item/{id}`、`zhihu://answers/{id}`、`snssdk1128://aweme/detail/{id}` 等深链并存入数据库，
+              页面会显示识别结果；原始分享链接同时保留只作兜底。老收藏没有深链的会在点开时现场补算
+            - B 站优先用 av 号深链（添加时通过公开接口把 BV 换成 av 号）；打开顺序：点名包名 + 深链 → 系统深链 →
+              点名包名 + 网页版 → 系统网页 → 原始链接
             - 其余功能同 v3.0.0：Hyperlink 通用链接收藏、分类、备注展开、导出/导入两级勾选与全选、分类映射、自动去重、按 ABI 拆分瘦身
             - **导出**：全部导出；或两级勾选——勾整个分类、展开分类只勾其中几条链接、右上角一键全选
             - **导入**：全部导入 / 部分导入 / 完整覆盖；合并类导入先选每个分类合并到现有分类还是按原名新建；部分导入同样是两级勾选 + 全选；按「目标分类 + 标题 + 链接」自动去重

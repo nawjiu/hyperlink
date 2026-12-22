@@ -16,6 +16,7 @@ class VideoItem {
     required this.platform,
     this.videoId,
     this.appId,
+    this.appLink,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -42,6 +43,9 @@ class VideoItem {
 
   /// App 深链要用的辅助 id（B 站：av 数字号）
   final String? appId;
+
+  /// 添加时保存下来的 App 直达链接（如 `bilibili://video/123456`），点开时优先用它
+  final String? appLink;
 
   /// 从分享文字里抠出来的原始链接
   final String rawLink;
@@ -72,6 +76,7 @@ class VideoItem {
       platform: (map['platform'] as String?) ?? VideoPlatforms.generic,
       videoId: map['video_id'] as String?,
       appId: map['app_id'] as String?,
+      appLink: map['app_link'] as String?,
       rawLink: map['raw_link'] as String,
       resolvedUrl: map['resolved_url'] as String?,
       createdAt: map['created_at'] as int,
@@ -88,6 +93,7 @@ class VideoItem {
       'platform': platform,
       'video_id': videoId,
       'app_id': appId,
+      'app_link': appLink,
       'raw_link': rawLink,
       'resolved_url': resolvedUrl,
       'created_at': createdAt,
@@ -109,6 +115,7 @@ class VideoDraft {
     required this.platform,
     this.videoId,
     this.appId,
+    this.appLink,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -120,6 +127,7 @@ class VideoDraft {
   final String platform;
   final String? videoId;
   final String? appId;
+  final String? appLink;
   final String rawLink;
   final String? resolvedUrl;
   final int createdAt;

@@ -87,6 +87,8 @@ class _VideoEditPageState extends State<VideoEditPage> {
       _parsed = ParsedVideoLink(
         platform: video.platform,
         videoId: video.videoId,
+        appId: video.appId,
+        appLink: video.appLink,
         resolvedUrl: video.resolvedUrl,
         rawUrl: video.rawLink,
       );
@@ -430,6 +432,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           platform: parsed.platform,
           videoId: parsed.videoId,
           appId: parsed.appId,
+          appLink: parsed.appLink,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -443,6 +446,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           platform: parsed.platform,
           videoId: parsed.videoId,
           appId: parsed.appId,
+          appLink: parsed.appLink,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -565,12 +569,12 @@ class _VideoEditPageState extends State<VideoEditPage> {
     final parsed = _parsed;
     if (parsed == null) return const SizedBox.shrink();
 
-    if (parsed.hasVideoId) {
+    if (parsed.hasAppLink) {
       return _banner(
         AppColors.greenSoft,
         AppColors.green,
         const Icon(Icons.check_circle_rounded, size: 16, color: AppColors.green),
-        '已识别：${parsed.label} · 点开可直达${parsed.label}',
+        '已识别：${parsed.label} · 已获取 App 直达链接，点开直接进${parsed.label}\n${parsed.appLink}',
       );
     }
     if (parsed.platform != VideoPlatforms.generic) {
@@ -578,7 +582,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         AppColors.infoSoft,
         AppColors.info,
         const Icon(Icons.info_rounded, size: 16, color: AppColors.info),
-        '已识别：${parsed.label}链接 · 打开时优先直达${parsed.label} App',
+        '已识别：${parsed.label}链接 · 没取到 App 直达链接，打开时点名交给${parsed.label} App，不行再用浏览器',
       );
     }
     return _banner(
@@ -800,7 +804,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '这里只保存标题、备注和链接，不下载内容。点「去 xx 看」时会直接跳到对应 App 里的原内容。',
+                          '保存时会记录一个 App 直达链接（如 bilibili://video/…）和原始分享链接。点「去 xx 看」优先用 App 直达链接，直接进对应 App；原始链接只作兜底。',
                           style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF5B5578)),
                         ),
                       ),

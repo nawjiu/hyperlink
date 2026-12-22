@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""CI 里生成 android/ 之后，把模板的 AndroidManifest.xml 改成片单需要的配置。
+"""CI 里生成 android/ 之后，把模板改造成 Hyperlink 需要的样子。
 
 做的事情：
-1. 应用名改成中文「片单」
-2. 加上 INTERNET / ACCESS_NETWORK_STATE 权限
-3. 加上 <queries>，让 Android 11+ 的 canLaunchUrl 能探测各视频 App 的 scheme 和浏览器
+1. AndroidManifest.xml：应用名改成「Hyperlink」、加网络权限、<queries> 声明各 App scheme（带 host="*"）
+2. MainActivity.kt：写入一个极小原生通道 `hyperlink/launcher`，供 Dart 侧点名包名打开 App 深链
 """
 import pathlib
 import re
@@ -51,8 +50,54 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     </queries>
 """
 
+MAIN_ACTIVITY_TEMPLATE = """package __PACKAGE__
 
-def main() -> int:
+import android.content.Intent
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * Hyperlink：自带一个极小的原生通道 hyperlink/launcher。
+ * Dart 侧调用 open(url, package?) 时，用 ACTION_VIEW 发 Intent；传了 package 就 setPackage 点名目标 App，
+ * 这样不依赖系统的可见性 / App Links 校验，也不会被浏览器截走。
+ */
+class MainActivity : FlutterActivity() {
+    private val channelName = "hyperlink/launcher"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "open") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val url = call.argument<String>("url")
+                val pkg = call.argument<String>("package")
+                if (url.isNullOrEmpty()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (!pkg.isNullOrEmpty()) {
+                        intent.setPackage(pkg)
+                    }
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+    }
+}
+"""
+
+
+def patch_manifest() -> int:
     if not MANIFEST.exists():
         print(f"找不到 {MANIFEST}，是不是先跑 flutter create 失败了？", file=sys.stderr)
         return 1
@@ -74,6 +119,29 @@ def main() -> int:
     print("---- patched manifest ----")
     print(text)
     return 0
+
+
+def patch_main_activity() -> int:
+    candidates = list(pathlib.Path("android/app/src/main").rglob("MainActivity.kt"))
+    if not candidates:
+        print("找不到 MainActivity.kt，模板结构可能变了", file=sys.stderr)
+        return 1
+    target = candidates[0]
+    original = target.read_text(encoding="utf-8")
+    m = re.search(r"^package\s+([\w.]+)", original, re.M)
+    if not m:
+        print("MainActivity.kt 里没有 package 声明", file=sys.stderr)
+        return 1
+    target.write_text(MAIN_ACTIVITY_TEMPLATE.replace("__PACKAGE__", m.group(1)), encoding="utf-8", newline="\n")
+    print(f"---- patched {target} (package {m.group(1)}) ----")
+    return 0
+
+
+def main() -> int:
+    rc = patch_manifest()
+    if rc != 0:
+        return rc
+    return patch_main_activity()
 
 
 if __name__ == "__main__":

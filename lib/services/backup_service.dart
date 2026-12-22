@@ -70,6 +70,7 @@ class BackupService {
                 'platform': v.platform,
                 'videoId': v.videoId,
                 'appId': v.appId,
+                'appLink': v.appLink,
                 'rawLink': v.rawLink,
                 'resolvedUrl': v.resolvedUrl,
                 'createdAt': v.createdAt,
@@ -219,6 +220,9 @@ class BackupService {
     final appIdRaw = raw['appId'] ?? raw['app_id'];
     final appId = appIdRaw is String && appIdRaw.trim().isNotEmpty ? appIdRaw.trim() : null;
 
+    final appLinkRaw = raw['appLink'] ?? raw['app_link'];
+    final appLink = appLinkRaw is String && appLinkRaw.trim().isNotEmpty ? appLinkRaw.trim() : null;
+
     final resolvedRaw = raw['resolvedUrl'] ?? raw['resolved_url'];
     final resolvedUrl = resolvedRaw is String && resolvedRaw.trim().isNotEmpty ? resolvedRaw.trim() : null;
 
@@ -238,6 +242,7 @@ class BackupService {
       platform: platform,
       videoId: videoId,
       appId: appId,
+      appLink: appLink,
       rawLink: rawLink,
       resolvedUrl: resolvedUrl,
       createdAt: createdAt,
