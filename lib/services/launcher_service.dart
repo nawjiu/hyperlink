@@ -105,6 +105,9 @@ class LauncherService {
         }
       }
       if (await _openUrl(url)) {
+        if (appLinks.isNotEmpty) {
+          return const LaunchOutcome.fallback('手机上没有能打开该 App 跳转地址的应用（可能未安装对应 App），已用浏览器打开');
+        }
         return const LaunchOutcome.fallback('已打开链接；如果没跳到对应 App，可以在打开的页面里继续前往');
       }
     }

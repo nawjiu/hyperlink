@@ -267,6 +267,8 @@ class _VideoEditPageState extends State<VideoEditPage> {
       _toast('已识别到 App 直达链接：${candidates.first.url}');
     } else if (result.hasAppLink) {
       _toast('当前链接的 App 直达地址：${result.appLink}');
+    } else if (VideoPlatforms.lastHint.isNotEmpty) {
+      _toast('${VideoPlatforms.lastHint}，点开会用浏览器打开');
     } else {
       _toast('没找到可用的 App 跳转地址；可点「复制诊断」发给开发者排查（不含链接原文）');
     }
@@ -695,6 +697,14 @@ class _VideoEditPageState extends State<VideoEditPage> {
         AppColors.info,
         const Icon(Icons.info_rounded, size: 16, color: AppColors.info),
         '已识别：${parsed.label}链接 · 没取到 App 直达链接，打开时点名交给${parsed.label} App，不行再用浏览器',
+      );
+    }
+    if (VideoPlatforms.lastHint.isNotEmpty) {
+      return _banner(
+        AppColors.amberSoft,
+        AppColors.amber,
+        const Icon(Icons.info_rounded, size: 16, color: AppColors.amber),
+        '${VideoPlatforms.lastHint} · 点开会用浏览器打开',
       );
     }
     return _banner(

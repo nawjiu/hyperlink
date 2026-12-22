@@ -639,6 +639,9 @@ class VideoPlatforms {
   /// 最近一次页面识别的诊断信息（不含链接原文，只记录每层返回的数量/状态，方便排查）
   static String lastDiagnostics = '';
 
+  /// 最近一次识别失败时给用户的更具体提示（如页面只有下载/体验入口 → 未安装对应 App）；空串表示无额外提示
+  static String lastHint = '';
+
   static const String _wechatUa =
       'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.40.2420(0x28002837) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
 
@@ -670,12 +673,12 @@ class VideoPlatforms {
   }
 
   /// 隐藏 WebView 探针：真正加载页面并执行 JS，由原生侧拦下运行时触发的 scheme / intent 跳转
-  static Future<({List<AppLinkCandidate> candidates, String diag})> _probePageWithWebView(String url) async {
+  static Future<({List<AppLinkCandidate> candidates, String diag, bool downloadCta})> _probePageWithWebView(String url) async {
     try {
       final res = await _launcherChannel
           .invokeMethod<Map<Object?, Object?>>('probe', <String, Object?>{'url': url})
           .timeout(const Duration(seconds: 24));
-      if (res == null) return (candidates: const <AppLinkCandidate>[], diag: 'probe=null');
+      if (res == null) return (candidates: const <AppLinkCandidate>[], diag: 'probe=null', downloadCta: false);
       final rawLinks = res['links'];
       final rawStats = res['stats'];
       final stats = <String, String>{};
@@ -703,13 +706,15 @@ class VideoPlatforms {
         buffer.write(',lbl:${label.length > 40 ? label.substring(0, 40) : label}');
       }
       if (stats['frames'] != null) buffer.write(',fr:${stats['frames']}');
+      final downloadCta = stats['dl'] == '1';
+      if (downloadCta) buffer.write(',dl:1');
       buffer.write(',keep:${out.length}');
       if (schemes.isNotEmpty) buffer.write(',sch:${schemes.join('/')}');
       if (stats['error'] != null) buffer.write(',err:${stats['error']}');
       if (stats['busy'] != null) buffer.write(',busy');
-      return (candidates: out, diag: buffer.toString());
+      return (candidates: out, diag: buffer.toString(), downloadCta: downloadCta);
     } catch (e) {
-      return (candidates: const <AppLinkCandidate>[], diag: 'probeErr=${e.runtimeType}');
+      return (candidates: const <AppLinkCandidate>[], diag: 'probeErr=${e.runtimeType}', downloadCta: false);
     }
   }
 
@@ -748,6 +753,7 @@ class VideoPlatforms {
   /// 4. 上面都空时换微信 UA 再抓一次（有些站点只对微信内置浏览器输出唤起脚本）
   static Future<List<AppLinkCandidate>> extractPageAppLinks(String url) async {
     final diag = <String>[];
+    lastHint = '';
     final client = http.Client();
     try {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
@@ -763,6 +769,9 @@ class VideoPlatforms {
           final probe = await _probePageWithWebView(finalUri);
           diag.add(probe.diag);
           fallback = _mergeCandidates(fallback, probe.candidates, max: 8);
+          if (fallback.isEmpty && probe.downloadCta) {
+            lastHint = '手机上没有检测到对应的 App（页面只提供下载 / 体验入口），已按普通链接处理';
+          }
         }
         lastDiagnostics = diag.join(' | ');
         return fallback;
@@ -797,6 +806,9 @@ class VideoPlatforms {
         final probe = await _probePageWithWebView(finalUri);
         diag.add(probe.diag);
         list = _mergeCandidates(list, probe.candidates, max: 8);
+        if (list.isEmpty && probe.downloadCta) {
+          lastHint = '手机上没有检测到对应的 App（页面只提供下载 / 体验入口），已按普通链接处理';
+        }
       }
 
       // 页面里拿到的自定义 scheme（如 kwai://、smzdm://）如果没带包名，再问系统能不能匹配到处理它的 App，
