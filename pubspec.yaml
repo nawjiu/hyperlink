@@ -1,7 +1,7 @@
 name: piandan
 description: "Hyperlink - 通用链接收藏：各类链接、帖子、视频按分类收好，点开直达对应 App"
 publish_to: 'none'
-version: 3.5.0+10
+version: 3.6.0+11
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

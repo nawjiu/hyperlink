@@ -11,6 +11,12 @@
   2. 不点名包名直接发深链，交给系统
   3. 平台网页地址：先点名交给对应 App（走它自己的 App Links），再交给系统（App 优先、浏览器兜底）
   4. 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
+- **通用跳转识别（任意链接，不依赖内置规则）**：识别跳转地址时按多层线索依次找：
+  1. **系统 App Links 匹配**：原生通道 `resolve` 调 PackageManager，查已安装的非浏览器 App 能否打开这个网址（浏览器「在 App 中打开」的同一套机制），拿到就记为「包名 + 网页地址」候选，点开点名启动该 App；
+  2. 页面 HTML：`al:android:url` / `android-app://` 声明 / `intent://` / meta refresh / 内联脚本·JSON 里的自定义 scheme（兼容 `:\/\/` 转义与 `%3A%2F%2F` 编码）/ 京东 skuId 拼接；
+  3. 页面引用的同域外部 JS 文件（单页应用的深链常拼在脚本里）；
+  4. 仍为空时用微信 UA 再抓一次页面；
+  5. 自定义 scheme 没带包名时，再问系统能否匹配到处理它的 App 并补包名。
 - **多规则识别 + 多候选选择**：抓页面时同时按 7 类规则找唤起线索（`al:android:url`、`android-app://` App Links 声明、`intent://`、meta refresh、内联脚本/JSON 里的自定义 scheme、京东 skuId 拼深链、只声明包名时用网页地址兜底），去重后最多保留 8 条候选：
   - **只有 1 条** → 自动填上，直接保存即可；
   - **2 条及以上** → 识别结果下方列出单选列表（每条带来源说明、跳转地址、目标包名），点一下选用哪条，保存时存所选的那条。
@@ -43,7 +49,7 @@
 | 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v4：`app_id` 存 B 站 av 号、`app_link` 存 App 直达链接、`app_package` 存规则外网页挖到的目标包名） |
 | 状态管理 | provider |
 | 链接解析 | `http` 手动跟随短链 302，按平台正则提取内容 id；B 站额外用公开接口把 BV 号换成 av 号 |
-| 打开链接 | 内置原生通道 `hyperlink/launcher`（点名包名发 `ACTION_VIEW`，也支持 `intent://`）+ `url_launcher`（系统路由兜底） |
+| 打开链接 | 内置原生通道 `hyperlink/launcher`（`open` 点名包名发 `ACTION_VIEW`，支持 `intent://`；`resolve` 查询系统里能打开网址的非浏览器 App）+ `url_launcher`（系统路由兜底） |
 | 签名 | 固定发布密钥（PKCS12，`alias=hyperlink`），base64 与密码存在 GitHub Actions Secrets，CI 解码到 `android/app/hyperlink-release.p12` |
 | 导出 / 分享 | `path_provider` + `share_plus`（调系统分享面板） |
 | 选择文件 | `file_picker` |

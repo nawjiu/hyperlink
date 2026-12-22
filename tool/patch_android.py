@@ -65,6 +65,7 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
 MAIN_ACTIVITY_TEMPLATE = """package __PACKAGE__
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -72,40 +73,96 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * Hyperlink：自带一个极小的原生通道 hyperlink/launcher。
- * Dart 侧调用 open(url, package?) 时，用 ACTION_VIEW 发 Intent；传了 package 就 setPackage 点名目标 App，
- * 也支持 intent:// 形式的地址（Intent.parseUri）。这样不依赖系统的可见性 / App Links 校验，也不会被浏览器截走。
+ * - open(url, package?)：用 ACTION_VIEW 发 Intent；传了 package 就 setPackage 点名目标 App，
+ *   也支持 intent:// 形式的地址（Intent.parseUri）。不依赖系统可见性 / App Links 校验，不会被浏览器截走。
+ * - resolve(url)：返回系统里能打开该网址/深链的「非浏览器」App 包名列表。
+ *   浏览器里「在 App 中打开」用的就是这套 App Links 匹配，解析页面时拿来当通用跳转线索。
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "hyperlink/launcher"
+
+    // 浏览器类包名（识别「能打开网址的 App」时排除掉）
+    private val browserPackages = setOf(
+        "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
+        "com.microsoft.emmx", "org.mozilla.firefox", "org.mozilla.firefox_beta",
+        "com.android.browser", "com.android.htmlviewer", "com.sec.android.app.sbrowser",
+        "com.kiwibrowser.browser", "com.brave.browser", "com.opera.browser",
+        "com.opera.mini.native", "com.ucmobile", "com.ucmobile.intl",
+        "com.tencent.mtt", "com.tencent.mtt.hw", "com.quark.browser",
+        "com.quark.browser.hl", "com.baidu.browser.apps", "com.baidu.searchbox",
+        "com.sogou.browser", "com.sogou.mobile.explorer", "com.miui.browser",
+        "com.miui.browser.global", "com.huawei.browser", "com.huawei.browser.com",
+        "com.coloros.browser", "com.heytap.browser", "com.vivo.browser",
+        "com.bbk.browser", "com.android.vending", "com.ecosia.android",
+        "com.vivaldi.browser", "com.duckduckgo.mobile.android", "com.yandex.browser"
+    )
+
+    private fun isBrowserPackage(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        if (p in browserPackages) return true
+        return p.contains("browser") || p.contains("chrome") || p.contains("opera") ||
+            p.contains("firefox") || p == "com.tencent.mtt" || p == "com.ucmobile"
+    }
+
+    private fun resolvePackages(url: String): List<String> {
+        return try {
+            val intent = if (url.startsWith("intent:")) {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            intent.addCategory(Intent.CATEGORY_BROWSABLE)
+            val list = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            val seen = LinkedHashSet<String>()
+            for (ri in list) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == packageName) continue
+                if (isBrowserPackage(pkg)) continue
+                seen.add(pkg)
+            }
+            seen.toList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (call.method != "open") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                val url = call.argument<String>("url")
-                val pkg = call.argument<String>("package")
-                if (url.isNullOrEmpty()) {
-                    result.success(false)
-                    return@setMethodCallHandler
-                }
-                try {
-                    val intent = if (url.startsWith("intent:")) {
-                        Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-                    } else {
-                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                when (call.method) {
+                    "open" -> {
+                        val url = call.argument<String>("url")
+                        val pkg = call.argument<String>("package")
+                        if (url.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                val intent = if (url.startsWith("intent:")) {
+                                    Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                                } else {
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                }
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                if (!pkg.isNullOrEmpty()) {
+                                    intent.setPackage(pkg)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.success(false)
+                            }
+                        }
                     }
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (!pkg.isNullOrEmpty()) {
-                        intent.setPackage(pkg)
+                    "resolve" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrEmpty()) {
+                            result.success(emptyList<String>())
+                        } else {
+                            result.success(resolvePackages(url))
+                        }
                     }
-                    startActivity(intent)
-                    result.success(true)
-                } catch (e: Exception) {
-                    result.success(false)
+                    else -> result.notImplemented()
                 }
             }
     }

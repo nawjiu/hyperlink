@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 /// 链接解析结果
@@ -631,22 +632,87 @@ class VideoPlatforms {
     'alipays', 'alipay', 'alipayqr', 'alipayhk', 'unionpay',
   };
 
-  /// 规则外的普通网页：抓一次页面，从 HTML 里按多种规则找"唤起 App"的线索，返回所有候选（已去重、按可信度排序）。
+  static const MethodChannel _launcherChannel = MethodChannel('hyperlink/launcher');
+
+  static const String _wechatUa =
+      'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.40.2420(0x28002837) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
+
+  /// 问系统：这个网址在手机上能被哪些「非浏览器」App 打开。
+  /// 浏览器里那句「在 App 中打开 / 用其他应用打开」靠的就是 Android 的 App Links 匹配，这里走同一套机制拿包名。
+  static Future<List<String>> _resolveSystemApps(String url) async {
+    try {
+      final res = await _launcherChannel.invokeMethod<List<Object?>>('resolve', <String, Object?>{'url': url});
+      if (res == null) return const <String>[];
+      return res.whereType<String>().where((e) => e.isNotEmpty).take(3).toList(growable: false);
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  static List<AppLinkCandidate> _systemCandidates(String url, List<String> packages) {
+    return <AppLinkCandidate>[
+      for (final pkg in packages)
+        AppLinkCandidate(url: url, package: pkg, source: '手机里已安装的 App 可打开该网址（系统匹配）'),
+    ];
+  }
+
+  /// 规则外的普通网页：抓一次页面，按多种规则找"唤起 App"的线索，返回所有候选（已去重、按可信度排序）。
   ///
-  /// 识别规则依次为：
-  /// 1. `<meta property="al:android:url">` + `al:android:package`（App Links 官方声明）
-  /// 2. `<link rel="alternate" href="android-app://包名/...">`（App Links 另一种声明）
-  /// 3. 京东页面专用：`openApp.jdMobile://` + 页面里的 `skuId` 拼完整深链
-  /// 4. 页面里的 `intent://...#Intent;...;end` 地址（可取 package）
-  /// 5. `<meta http-equiv="refresh" content="...url=xxx://...">`
-  /// 6. 页面内联脚本 / 按钮 / JSON 里出现的所有自定义 scheme 链接（`xxx://...`）
-  /// 7. 页面只声明了目标包名（`al:android:package`）时，用当前网页地址 + 包名作为兜底候选
+  /// 识别手段：
+  /// 1. 系统级 App Links 匹配：已安装的非浏览器 App 声明可打开该网址（浏览器里「在 App 中打开」就是它）
+  /// 2. 页面 HTML：`al:android:url` meta、`android-app://` 声明、京东 skuId、`intent://`、meta refresh、
+  ///    内联脚本/JSON 里的自定义 scheme（含 `\/` 转义、URL 编码）、页面里冒出别的站点 App 链接
+  /// 3. 页面引用的同域外链 JS 文件（单页应用的深链常常拼在脚本里）
+  /// 4. 上面都空时换微信 UA 再抓一次（有些站点只对微信内置浏览器输出唤起脚本）
   static Future<List<AppLinkCandidate>> extractPageAppLinks(String url) async {
     final client = http.Client();
     try {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
-      if (page == null) return const <AppLinkCandidate>[];
-      return _parsePageAppLinks(page.html, page.finalUri);
+      final finalUri = page?.finalUri ?? url;
+      final systemPackages = await _resolveSystemApps(finalUri);
+
+      if (page == null) {
+        return _systemCandidates(finalUri, systemPackages);
+      }
+
+      var list = _parsePageAppLinks(page.html, finalUri, systemPackages);
+
+      // 页面 HTML 里线索不够时，再扫页面引用的外部 JS（很多单页应用的深链拼在脚本文件里）
+      if (list.length < 3) {
+        final fromScripts = await _scanExternalScripts(client, page.html, finalUri);
+        list = _mergeCandidates(list, fromScripts, max: 8);
+      }
+
+      // 还是什么都没挖到：换微信内置浏览器的 UA 再抓一次（部分页面只对微信 UA 输出"打开 App"的唤起脚本）
+      if (list.isEmpty) {
+        final retry = await _fetchHtml(client, url, userAgent: _wechatUa).timeout(const Duration(seconds: 10));
+        if (retry != null && retry.html.isNotEmpty) {
+          list = _parsePageAppLinks(retry.html, retry.finalUri, systemPackages);
+          if (list.length < 3) {
+            final fromScripts = await _scanExternalScripts(client, retry.html, retry.finalUri);
+            list = _mergeCandidates(list, fromScripts, max: 8);
+          }
+        }
+      }
+
+      // 页面里拿到的自定义 scheme（如 kwai://、smzdm://）如果没带包名，再问系统能不能匹配到处理它的 App，
+      // 匹配到就把包名补上（打开时点名启动，更稳）
+      if (list.isNotEmpty) {
+        final enriched = <AppLinkCandidate>[];
+        for (final c in list) {
+          final isWeb = c.url.startsWith('http://') || c.url.startsWith('https://');
+          if (c.package == null && !isWeb) {
+            final pkgs = await _resolveSystemApps(c.url);
+            if (pkgs.isNotEmpty) {
+              enriched.add(AppLinkCandidate(url: c.url, package: pkgs.first, source: c.source));
+              continue;
+            }
+          }
+          enriched.add(c);
+        }
+        list = enriched;
+      }
+      return list;
     } catch (_) {
       return const <AppLinkCandidate>[];
     } finally {
@@ -661,14 +727,26 @@ class VideoPlatforms {
     return PageAppLink(appLink: list.first.url, appPackage: list.first.package);
   }
 
-  static Future<({String html, String finalUri})?> _fetchHtml(http.Client client, String url) async {
+  static List<AppLinkCandidate> _mergeCandidates(List<AppLinkCandidate> base, List<AppLinkCandidate> extra, {int max = 8}) {
+    final out = <AppLinkCandidate>[];
+    final seen = <String>{};
+    for (final c in <AppLinkCandidate>[...base, ...extra]) {
+      if (out.length >= max) break;
+      final key = '${c.url.toLowerCase()}|${c.package?.toLowerCase() ?? ''}';
+      if (!seen.add(key)) continue;
+      out.add(c);
+    }
+    return out;
+  }
+
+  static Future<({String html, String finalUri})?> _fetchHtml(http.Client client, String url, {String? userAgent}) async {
     final parsed = Uri.tryParse(url.trim());
     if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) return null;
     var current = parsed; // 非空 Uri，循环里会跟着重定向更新
     for (var hop = 0; hop < 5; hop++) {
       final request = http.Request('GET', current)
         ..followRedirects = false
-        ..headers['User-Agent'] = _ua
+        ..headers['User-Agent'] = userAgent ?? _ua
         ..headers['Accept'] = 'text/html,application/xhtml+xml,*/*';
       final response = await client.send(request).timeout(const Duration(seconds: 8));
       final location = response.headers['location'];
@@ -709,7 +787,7 @@ class VideoPlatforms {
   }
 
   /// 从页面 HTML 里解析所有可用的 App 跳转候选（最多 8 条，按可信度排序、按 url 去重）
-  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri) {
+  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri, [List<String> systemPackages = const <String>[]]) {
     final out = <AppLinkCandidate>[];
     final seen = <String>{};
     String? metaPackage;
@@ -718,9 +796,10 @@ class VideoPlatforms {
       if (out.length >= 8) return;
       final u = url.trim();
       if (u.isEmpty || u.length > 800) return;
-      final key = u.toLowerCase();
+      final pkgFinal = _sanitizePackage(pkg) ?? metaPackage;
+      final key = '${u.toLowerCase()}|${pkgFinal?.toLowerCase() ?? ''}';
       if (!seen.add(key)) return;
-      out.add(AppLinkCandidate(url: u, package: _sanitizePackage(pkg) ?? metaPackage, source: source));
+      out.add(AppLinkCandidate(url: u, package: pkgFinal, source: source));
     }
 
     // 1) <meta> 标签：al:android:url / al:android:package / http-equiv=refresh
@@ -781,6 +860,14 @@ class VideoPlatforms {
       add(intentUri, pm?.group(1), '页面 intent:// 地址');
     }
 
+    // 4.5) 系统级 App Links 匹配：手机上已安装的非浏览器 App 声明能打开这个网址
+    //      （浏览器里的「在 App 中打开」按钮用的就是这套机制，所以不依赖页面里有没有写 scheme）
+    if ((baseUri.startsWith('http://') || baseUri.startsWith('https://')) && systemPackages.isNotEmpty) {
+      for (final pkg in systemPackages) {
+        add(baseUri, pkg, '手机里已安装的 App 可打开该网址（系统匹配）');
+      }
+    }
+
     // 5) meta refresh 里的自定义 scheme
     for (final u in metaRefreshUrls) {
       add(u, metaPackage, '页面 meta refresh 跳转');
@@ -788,16 +875,41 @@ class VideoPlatforms {
 
     // 6) 页面内联脚本 / 按钮 / JSON 里出现的所有自定义 scheme 链接
     //    （href="xxx://..." / location.href='xxx://...' / "deeplink":"xxx://..." / =xxx://...）
-    final schemeReg = RegExp(r"""["'=(]\s*([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://([^\s"'<>\\)]{2,300})""");
-    for (final m in schemeReg.allMatches(html)) {
+    //    同时兼容 JSON 转义的 `xxx:////...` 和 URL 编码的 `xxx%3A%2F%2F...`
+    final normalizedHtml = html.replaceAll(r':\/\/', '://').replaceAll(r'\u0026', '&');
+    final schemeReg = RegExp(r"""["'=(,:\s]([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://([^\s"'<>\\)]{2,300})""");
+    final lookups = <String>[html];
+    if (normalizedHtml != html) lookups.add(normalizedHtml);
+    for (final src in lookups) {
+      for (final m in schemeReg.allMatches(src)) {
+        final schemeRaw = m.group(1)!;
+        final schemeLower = schemeRaw.toLowerCase();
+        if (_reservedSchemes.contains(schemeLower)) continue;
+        if (schemeLower.length < 3) continue;
+        final candidate = _cleanHtmlEntities('$schemeRaw://${m.group(2)!}');
+        if (candidate.length > 800) continue;
+        if (!_hasAppLinkPayload(candidate)) continue;
+        add(candidate, metaPackage, '页面里的唤起链接（$schemeRaw://）');
+        if (out.length >= 8) break;
+      }
+      if (out.length >= 8) break;
+    }
+
+    // 6.2) 被 URL 编码在参数里的 scheme：redirect=xxx%3A%2F%2F...
+    final encodedReg = RegExp(r'([a-zA-Z][a-zA-Z0-9+.\-]{1,24})%3[Aa]%2[Ff]%2[Ff]([^"&\s<>]{2,400})');
+    for (final m in encodedReg.allMatches(html)) {
       final schemeRaw = m.group(1)!;
       final schemeLower = schemeRaw.toLowerCase();
-      if (_reservedSchemes.contains(schemeLower)) continue;
-      if (schemeLower.length < 3) continue;
-      final candidate = _cleanHtmlEntities('$schemeRaw://${m.group(2)!}');
-      if (candidate.length > 800) continue;
-      if (!_hasAppLinkPayload(candidate)) continue;
-      add(candidate, metaPackage, '页面里的唤起链接（$schemeRaw://）');
+      if (_reservedSchemes.contains(schemeLower) || schemeLower.length < 3) continue;
+      String tail;
+      try {
+        tail = Uri.decodeComponent(m.group(2)!);
+      } catch (_) {
+        continue;
+      }
+      final candidate = '$schemeRaw://$tail';
+      if (candidate.length > 800 || !_hasAppLinkPayload(candidate)) continue;
+      add(candidate, metaPackage, '页面参数里 URL 编码的唤起链接（$schemeRaw://）');
       if (out.length >= 8) break;
     }
 
@@ -849,6 +961,97 @@ class VideoPlatforms {
       return raw;
     }
     return null;
+  }
+
+  /// 扫页面引用的同域外部 JS 文件（最多 4 个、每个最多 300KB），从里面找自定义 scheme / intent 唤起链接
+  static Future<List<AppLinkCandidate>> _scanExternalScripts(http.Client client, String html, String baseUri) async {
+    final out = <AppLinkCandidate>[];
+    final base = Uri.tryParse(baseUri);
+    if (base == null || base.host.isEmpty) return out;
+    final seenSrc = <String>{};
+    final srcReg = RegExp(r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""", caseSensitive: false);
+    var fetched = 0;
+    for (final m in srcReg.allMatches(html)) {
+      if (out.length >= 4 || fetched >= 4) break;
+      final rawSrc = _cleanHtmlEntities(m.group(1)!.trim());
+      if (rawSrc.isEmpty || rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) continue;
+      Uri? scriptUri;
+      try {
+        scriptUri = base.resolve(rawSrc);
+      } catch (_) {
+        continue;
+      }
+      if (scriptUri.scheme != 'http' && scriptUri.scheme != 'https') continue;
+      if (scriptUri.host != base.host) continue; // 只扫同域脚本，不去下载 CDN 上的大库
+      final key = scriptUri.toString();
+      if (!seenSrc.add(key)) continue;
+      fetched++;
+      try {
+        final request = http.Request('GET', scriptUri)
+          ..followRedirects = true
+          ..headers['User-Agent'] = _ua
+          ..headers['Accept'] = '*/*';
+        final response = await client.send(request).timeout(const Duration(seconds: 6));
+        if (response.statusCode != 200) {
+          try {
+            await response.stream.drain<void>().timeout(const Duration(seconds: 2));
+          } catch (_) {}
+          continue;
+        }
+        final bytes = <int>[];
+        try {
+          await for (final chunk in response.stream.timeout(const Duration(seconds: 6))) {
+            bytes.addAll(chunk);
+            if (bytes.length >= 300 * 1024) break;
+          }
+        } catch (_) {
+          // 读一半超时也用已拿到的内容
+        }
+        if (bytes.isEmpty) continue;
+        final name = scriptUri.pathSegments.isNotEmpty ? scriptUri.pathSegments.last : scriptUri.host;
+        final found = _scanTextForAppLinks(utf8.decode(bytes, allowMalformed: true), name);
+        for (final c in found) {
+          if (out.length >= 4) break;
+          out.add(c);
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    return out;
+  }
+
+  /// 从一段 JS 文本里找自定义 scheme / intent:// 唤起链接
+  static List<AppLinkCandidate> _scanTextForAppLinks(String text, String sourceName) {
+    final out = <AppLinkCandidate>[];
+    final seen = <String>{};
+    final normalized = text.replaceAll(r':\/\/', '://').replaceAll(r'\u0026', '&');
+    final reg = RegExp(r"""["'=(,:\s]([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://([^\s"'<>\\)]{2,400})""");
+    for (final m in reg.allMatches(normalized)) {
+      final schemeRaw = m.group(1)!;
+      final schemeLower = schemeRaw.toLowerCase();
+      if (_reservedSchemes.contains(schemeLower) || schemeLower.length < 3) continue;
+      final candidate = _cleanHtmlEntities('$schemeRaw://${m.group(2)!}');
+      if (candidate.length > 800 || !_hasAppLinkPayload(candidate)) continue;
+      final key = candidate.toLowerCase();
+      if (!seen.add(key)) continue;
+      out.add(AppLinkCandidate(url: candidate, source: '页面脚本 $sourceName 里的唤起链接（$schemeRaw://）'));
+      if (out.length >= 4) break;
+    }
+    for (final m in RegExp(r'''intent://[^\s"'<>\\]+''', caseSensitive: false).allMatches(normalized)) {
+      final intentUri = _cleanHtmlEntities(m.group(0)!);
+      if (!intentUri.contains('#Intent;')) continue;
+      final pm = RegExp(r'[;?&]package=([A-Za-z0-9_.]+)').firstMatch(intentUri);
+      final key = intentUri.toLowerCase();
+      if (!seen.add(key)) continue;
+      out.add(AppLinkCandidate(
+        url: intentUri,
+        package: _sanitizePackage(pm?.group(1)),
+        source: '页面脚本 $sourceName 里的 intent 地址',
+      ));
+      if (out.length >= 4) break;
+    }
+    return out;
   }
 
   /// 过滤空壳地址（如京东页面里的 `openApp.jdMobile://virtual?`）：冒号后既没有路径也没有非空查询参数，跳了也没用
