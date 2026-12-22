@@ -45,6 +45,14 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="openApp.jdMobile" android:host="*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="openapp.jdmobile" android:host="*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https" android:host="*"/>
         </intent>
         <intent>

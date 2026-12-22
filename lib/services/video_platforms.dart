@@ -77,6 +77,7 @@ class VideoPlatforms {
   static const String smzdm = 'smzdm';
   static const String taobao = 'taobao';
   static const String pinduoduo = 'pinduoduo';
+  static const String jd = 'jd';
   static const String generic = 'generic';
 
   static const List<String> all = <String>[
@@ -91,6 +92,7 @@ class VideoPlatforms {
     smzdm,
     taobao,
     pinduoduo,
+    jd,
     generic,
   ];
 
@@ -106,6 +108,7 @@ class VideoPlatforms {
     smzdm: '什么值得买',
     taobao: '淘宝',
     pinduoduo: '拼多多',
+    jd: '京东',
     generic: '网页',
   };
 
@@ -178,8 +181,26 @@ class VideoPlatforms {
         add('pinduoduo://com.xunmeng.pinduoduo/goods.html?goods_id=$id');
         add('pinduoduo://com.xunmeng.pinduoduo/goods2.html?goods_id=$id');
       }
+    } else if (platform == jd) {
+      // 京东商品页：App 自己的详情页唤起写法是 openApp.jdMobile://virtual?params=<URL 编码的 JSON>
+      // （京东 H5 页面里 inteneUrl 只写了模板，params 是脚本动态拼的，所以必须自己按 skuId 拼全）
+      if (id.isNotEmpty) {
+        add(jdProductLink(id));
+      }
     }
     return links;
+  }
+
+  /// 京东商品详情深链：skuId 拼进 params（category=jump / des=productDetail）
+  static String jdProductLink(String skuId) {
+    final params = jsonEncode(<String, dynamic>{
+      'category': 'jump',
+      'des': 'productDetail',
+      'skuId': skuId,
+      'sourceType': 'Item',
+      'sourceValue': 'view-ware',
+    });
+    return 'openApp.jdMobile://virtual?params=${Uri.encodeComponent(params)}';
   }
 
   /// 各平台 App 的包名候选（用于 Android Intent 点名启动，按主 App → 衍生版排序）
@@ -194,6 +215,7 @@ class VideoPlatforms {
     if (platform == smzdm) return const <String>['com.smzdm.client.android'];
     if (platform == taobao) return const <String>['com.taobao.taobao'];
     if (platform == pinduoduo) return const <String>['com.xunmeng.pinduoduo'];
+    if (platform == jd) return const <String>['com.jingdong.app.mall', 'com.jingdong.app.mall.lite'];
     if (platform == wechat) return const <String>['com.tencent.mm'];
     return const <String>[];
   }
@@ -218,6 +240,7 @@ class VideoPlatforms {
       return 'https://item.taobao.com/item.htm?id=$videoId';
     }
     if (platform == pinduoduo) return 'https://mobile.yangkeduo.com/goods.html?goods_id=$videoId';
+    if (platform == jd) return 'https://item.m.jd.com/product/$videoId.html';
     return null;
   }
 
@@ -233,7 +256,7 @@ class VideoPlatforms {
 
   /// 不带协议头的常见链接
   static final RegExp _bareReg = RegExp(
-    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com|www\.smzdm\.com|m\.smzdm\.com|post\.smzdm\.com|e\.tb\.cn|m\.tb\.cn|item\.taobao\.com|www\.taobao\.com|detail\.tmall\.com|mobile\.yangkeduo\.com|mobile\.pinduoduo\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
+    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com|www\.smzdm\.com|m\.smzdm\.com|post\.smzdm\.com|e\.tb\.cn|m\.tb\.cn|item\.taobao\.com|www\.taobao\.com|detail\.tmall\.com|mobile\.yangkeduo\.com|mobile\.pinduoduo\.com|3\.cn|u\.jd\.com|item\.m\.jd\.com|item\.jd\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
   );
 
   static final RegExp _bvReg = RegExp(r'BV[0-9A-Za-z]{10}');
@@ -250,6 +273,8 @@ class VideoPlatforms {
   static final RegExp _zhihuArticleReg = RegExp(r'zhuanlan\.zhihu\.com/p/(\d+)');
   static final RegExp _taobaoIdReg = RegExp(r'[?&](?:id|itemId|item_id)=(\d{5,})');
   static final RegExp _pddGoodsIdReg = RegExp(r'[?&]goods_id=(\d{5,})');
+  static final RegExp _jdProductReg = RegExp(r'/product/(\d{5,})\.html');
+  static final RegExp _jdSkuQueryReg = RegExp(r'[?&](?:sku|skuId|wareId)=(\d{5,})', caseSensitive: false);
 
   /// 淘宝 / 天猫商品 id；天猫的会带 "tmall:" 前缀，打开时换 detail.tmall.com 的 scheme
   static String? _extractTaobaoId(String text) {
@@ -304,6 +329,7 @@ class VideoPlatforms {
       return taobao;
     }
     if (h.endsWith('yangkeduo.com') || h.endsWith('pinduoduo.com')) return pinduoduo;
+    if (h.endsWith('jd.com') || h.endsWith('jd.hk') || h == '3.cn' || h.endsWith('.3.cn')) return jd;
     return generic;
   }
 
@@ -341,6 +367,11 @@ class VideoPlatforms {
     }
     if (platform == pinduoduo) {
       return _pddGoodsIdReg.firstMatch(text)?.group(1);
+    }
+    if (platform == jd) {
+      // 商品页：item.m.jd.com/product/{sku}.html | item.jd.com/{sku}.html | …?skuId={sku}
+      final m = _jdProductReg.firstMatch(text) ?? _jdSkuQueryReg.firstMatch(text);
+      return m?.group(1);
     }
     if (platform == zhihu) {
       final answer = _zhihuAnswerReg.firstMatch(text);
@@ -495,7 +526,10 @@ class VideoPlatforms {
         h == 'xhslink.com' ||
         h.endsWith('.xhslink.com') ||
         h == 'v.kuaishou.com' ||
-        h == 'youtu.be';
+        h == 'youtu.be' ||
+        h == '3.cn' ||
+        h.endsWith('.3.cn') ||
+        h == 'u.jd.com';
   }
 
   /// 补充 App 深链要用的辅助 id
@@ -670,6 +704,18 @@ class VideoPlatforms {
       return PageAppLink(appLink: metaAppUrl, appPackage: metaPackage);
     }
 
+    // 1.5) 京东页面：inteneUrl 只写了 openApp.jdMobile://virtual? 模板，params 由脚本拼；
+    // 这里从页面里找 skuId 自己拼完整深链，避免拿到空壳地址
+    if (RegExp(r'openApp\.jd[Mm]obile://', caseSensitive: false).hasMatch(html)) {
+      final skuMatch = RegExp(r'''skuId['"]?\s*[:=]\s*['"]?(\d{5,})''').firstMatch(html);
+      if (skuMatch != null) {
+        return PageAppLink(
+          appLink: jdProductLink(skuMatch.group(1)!),
+          appPackage: 'com.jingdong.app.mall',
+        );
+      }
+    }
+
     // 2) intent://...#Intent;scheme=...;package=...;end
     final intentMatch = RegExp(r"""intent://[^\s"'<>\\]+""", caseSensitive: false).firstMatch(html);
     if (intentMatch != null) {
@@ -691,9 +737,25 @@ class VideoPlatforms {
       if (scheme.length < 3) continue;
       final candidate = _cleanHtmlEntities('$scheme://${m.group(2)!}');
       if (candidate.length > 500) continue;
+      if (!_hasAppLinkPayload(candidate)) continue;
       return PageAppLink(appLink: candidate);
     }
     return null;
+  }
+
+  /// 过滤空壳地址（如京东页面里的 `openApp.jdMobile://virtual?`）：冒号后既没有路径也没有非空查询参数，跳了也没用
+  static bool _hasAppLinkPayload(String url) {
+    final idx = url.indexOf('://');
+    if (idx < 0) return false;
+    var tail = url.substring(idx + 3).trim();
+    if (tail.length < 3) return false;
+    if (RegExp(r'[?&=#/]$').hasMatch(tail)) return false;
+    final q = tail.indexOf('?');
+    if (q >= 0) {
+      final query = tail.substring(q + 1);
+      if (query.isEmpty || !query.contains('=')) return false;
+    }
+    return true;
   }
 
   static bool _isAppUrl(String value) {
