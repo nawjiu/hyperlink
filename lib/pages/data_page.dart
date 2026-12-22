@@ -50,10 +50,12 @@ class _DataPageState extends State<DataPage> {
       final file = File('${dir.path}/caipuben-backup-$stamp.json');
       await file.writeAsString(json, flush: true);
 
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/json')],
-        subject: '菜谱本备份',
-        text: '菜谱本备份，共 ${recipes.length} 条菜谱（用菜谱本 App 导入即可）',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/json')],
+          subject: '菜谱本备份',
+          text: '菜谱本备份，共 ${recipes.length} 条菜谱（用菜谱本 App 导入即可）',
+        ),
       );
       if (mounted) {
         messenger.showSnackBar(
@@ -78,18 +80,10 @@ class _DataPageState extends State<DataPage> {
     BackupParseResult? parsed;
     setState(() => _busy = true);
     try {
-      final picked = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
-      if (picked == null || picked.files.isEmpty) return; // 用户取消
+      final PlatformFile? file = await FilePicker.pickFile(type: FileType.any);
+      if (file == null) return; // 用户取消
 
-      final file = picked.files.first;
-      List<int>? bytes = file.bytes;
-      if (bytes == null && file.path != null) {
-        bytes = await File(file.path!).readAsBytes();
-      }
-      if (bytes == null) {
-        messenger.showSnackBar(const SnackBar(content: Text('读不到这个文件的内容，换一个文件试试')));
-        return;
-      }
+      final bytes = await file.readAsBytes();
       if (bytes.length > 5 * 1024 * 1024) {
         messenger.showSnackBar(const SnackBar(content: Text('文件太大了，正常的菜谱备份不会超过 5MB')));
         return;
