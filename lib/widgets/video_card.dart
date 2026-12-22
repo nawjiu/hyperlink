@@ -14,6 +14,10 @@ class VideoCard extends StatefulWidget {
     required this.onOpen,
     required this.onMore,
     this.showCategory = false,
+    this.selecting = false,
+    this.selected = false,
+    this.onSelect,
+    this.onLongPress,
   });
 
   final VideoItem video;
@@ -22,6 +26,14 @@ class VideoCard extends StatefulWidget {
 
   /// 跨分类的搜索结果里，标题上面多显示一个分类小标签
   final bool showCategory;
+
+  /// 多选模式：点卡片变成勾选 / 取消，右侧显示圆圈
+  final bool selecting;
+  final bool selected;
+  final VoidCallback? onSelect;
+
+  /// 普通模式下长按卡片（用于进入多选）
+  final VoidCallback? onLongPress;
 
   static String formatDate(DateTime d) {
     final now = DateTime.now();
@@ -41,19 +53,21 @@ class _VideoCardState extends State<VideoCard> {
     final video = widget.video;
     final note = video.note.trim();
     final hasNote = note.isNotEmpty;
-    // 备注框里一行大约能放 20 个汉字左右，超过就折叠
-    final collapsible = hasNote && (note.length > 20 || note.contains('\n'));
+    final selecting = widget.selecting;
 
     return Material(
-      color: Colors.white,
+      color: selecting && widget.selected ? AppColors.primarySoft : Colors.white,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: hasNote ? () => setState(() => _expanded = !_expanded) : null,
+        onTap: selecting
+            ? (widget.onSelect ?? () {})
+            : (hasNote ? () => setState(() => _expanded = !_expanded) : null),
+        onLongPress: selecting ? null : widget.onLongPress,
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppColors.cardBorder),
+            border: Border.all(color: selecting && widget.selected ? AppColors.primary : AppColors.cardBorder),
           ),
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
           child: Column(
@@ -135,21 +149,35 @@ class _VideoCardState extends State<VideoCard> {
                               style: const TextStyle(fontSize: 12, color: AppColors.sub),
                             ),
                             const Spacer(),
-                            InkWell(
-                              onTap: widget.onMore,
-                              borderRadius: BorderRadius.circular(20),
-                              child: const Padding(
-                                padding: EdgeInsets.all(4),
-                                child: Icon(Icons.more_horiz_rounded, size: 20, color: AppColors.hint),
+                            if (!selecting)
+                              InkWell(
+                                onTap: widget.onMore,
+                                borderRadius: BorderRadius.circular(8),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                  child: Text(
+                                    '更多',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.sub),
+                                  ),
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(width: 6),
-                  _OpenButton(label: video.actionLabel, onTap: widget.onOpen),
+                  if (selecting)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, top: 2),
+                      child: Icon(
+                        widget.selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                        size: 24,
+                        color: widget.selected ? AppColors.primary : AppColors.hint,
+                      ),
+                    )
+                  else
+                    _OpenButton(label: video.actionLabel, onTap: widget.onOpen),
                 ],
               ),
               if (hasNote) ...[
@@ -177,28 +205,6 @@ class _VideoCardState extends State<VideoCard> {
                     ),
                   ),
                 ),
-                if (collapsible)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Text(
-                          _expanded ? '收起备注' : '展开全部备注',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        Icon(
-                          _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                          size: 16,
-                          color: AppColors.primary,
-                        ),
-                      ],
-                    ),
-                  ),
               ],
             ],
           ),

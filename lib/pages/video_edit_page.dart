@@ -975,11 +975,6 @@ class _VideoEditPageState extends State<VideoEditPage> {
                         style: const TextStyle(fontSize: 15.5, color: AppColors.ink),
                         decoration: _inputDecoration(hint: '例如：这个帖子讲得很清楚 / 3 步做出番茄炒蛋', errorText: _titleError),
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        '起一个自己记得住的名字，之后在搜索框里搜它就能找到。',
-                        style: TextStyle(fontSize: 12.5, height: 1.5, color: AppColors.sub),
-                      ),
                     ],
                   ),
                 ),
@@ -988,13 +983,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          _stepLabel('3', '备注（选填）'),
-                          const SizedBox(width: 6),
-                          const Text('列表里默认只显示一行', style: TextStyle(fontSize: 12, color: AppColors.hint)),
-                        ],
-                      ),
+                      _stepLabel('3', '备注（选填）'),
                       const SizedBox(height: 10),
                       TextField(
                         controller: _noteController,
@@ -1004,7 +993,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                         keyboardType: TextInputType.multiline,
                         style: const TextStyle(fontSize: 14.5, height: 1.5, color: AppColors.ink),
                         decoration: _inputDecoration(
-                          hint: '记点什么都行：关键步骤、食材清单、从第几分钟看、为什么收藏…',
+                          hint: '记点什么都行：关键步骤、从第几分钟看、为什么收藏…',
                         ),
                       ),
                     ],
@@ -1041,27 +1030,6 @@ class _VideoEditPageState extends State<VideoEditPage> {
                         ],
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors.primarySoft,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.lightbulb_outline_rounded, size: 17, color: AppColors.primary),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '保存时会记录一个 App 直达链接（如 bilibili://video/…）和原始分享链接。点「去 xx 看」优先用 App 直达链接，直接进对应 App；原始链接只作兜底。',
-                          style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF5B5578)),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ],

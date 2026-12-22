@@ -191,12 +191,61 @@ class MainActivity : FlutterActivity() {
         return out
     }
 
+    private val paramSchemeReg = Regex("[?&](?:android_scheme|ios_scheme|scheme|schema|deeplink|deep_link|appurl|app_url|url|redirect_url|redirect_uri)=([^&\"'\\s<>]+)", RegexOption.IGNORE_CASE)
+
+    private fun isNoisyBridgeLink(lower: String): Boolean {
+        return lower.startsWith("nativeapp://") ||
+            lower.startsWith("bds://") ||
+            lower.contains("dispatch_message") ||
+            lower.contains("setresult") ||
+            lower.contains("__jsbridge")
+    }
+
+    private fun isAppSchemeLink(raw: String): Boolean {
+        val lower = raw.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://") ||
+            lower.startsWith("about:fail:") || lower.startsWith("about:") || lower.startsWith("javascript:") ||
+            lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("file:")) return false
+        if (isNoisyBridgeLink(lower)) return false
+        return lower.contains("://")
+    }
+
+    private fun decodeRepeated(value: String): String {
+        var s = value
+        for (i in 0 until 3) {
+            try {
+                val d = java.net.URLDecoder.decode(s, "UTF-8")
+                if (d == s) break
+                s = d
+            } catch (_: Exception) {
+                break
+            }
+        }
+        return s
+    }
+
     private fun extractProbeLinks(text: String?, out: MutableSet<String>) {
         if (text.isNullOrEmpty()) return
         val cleaned = text.replace("&amp;", "&").replace("\\/", "/")
         for (m in probeReg.findAll(cleaned)) {
             val raw = m.value.trim()
-            if (raw.length in 5..800) out.add(raw)
+            if (raw.length in 5..800 && isAppSchemeLink(raw)) out.add(raw)
+        }
+        // Redirector pages often carry the real app address inside a parameter:
+        // ...?scheme=snssdk905678%3A%2F%2Fpoi%2F... or android_scheme=... ; decode and extract again.
+        if (cleaned.contains("scheme=", ignoreCase = true) || cleaned.contains("schema=", ignoreCase = true) || cleaned.contains("url=", ignoreCase = true)) {
+            for (m in paramSchemeReg.findAll(cleaned)) {
+                val decoded = decodeRepeated(m.groupValues[1]).trim()
+                if (decoded.length !in 5..800) continue
+                if (probeReg.matches(decoded) && isAppSchemeLink(decoded)) {
+                    out.add(decoded)
+                } else {
+                    for (mm in probeReg.findAll(decoded)) {
+                        val raw = mm.value.trim()
+                        if (raw.length in 5..800 && isAppSchemeLink(raw)) out.add(raw)
+                    }
+                }
+            }
         }
     }
 
@@ -286,7 +335,7 @@ class MainActivity : FlutterActivity() {
         val hookJs = "(function(){try{if(window.__hlHooked)return;window.__hlHooked=true;window.__hlCap=window.__hlCap||[];window.__hlRec=function(u){try{if(typeof u==='string'&&u.length>2&&window.__hlCap.length<200)window.__hlCap.push(u);}catch(e){}};var _o=window.open;window.open=function(u){window.__hlRec(String(u));try{return _o?_o.apply(window,arguments):null;}catch(e){return null;}};try{var _a=Location.prototype.assign;Location.prototype.assign=function(u){window.__hlRec(String(u));return _a.call(this,u);};}catch(e){}try{var _r=Location.prototype.replace;Location.prototype.replace=function(u){window.__hlRec(String(u));return _r.call(this,u);};}catch(e){}try{var mo=new MutationObserver(function(ms){for(var i=0;i<ms.length&&i<60;i++){var m=ms[i];if(m.type==='attributes'&&m.target&&m.target.getAttribute){var v=m.target.getAttribute(m.attributeName);if(v)window.__hlRec(String(v).substring(0,500));}else if(m.addedNodes){for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n&&n.nodeType===1&&n.outerHTML)window.__hlRec(String(n.outerHTML).substring(0,1500));}}}});var start=function(){try{mo.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['href','src','data-url','data-href','data-scheme','data-deeplink','onclick']});}catch(e){}};if(document.documentElement)start();else document.addEventListener('DOMContentLoaded',start);}catch(e){}}catch(e){}})()"
 
         // 点一下页面里“打开App / 在App中打开 / 立即打开”之类的按钮，返回期间抓到的地址
-        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去|进入|立即).{0,8}(app|客户端|应用)|在.{0,6}(app|应用).{0,6}打开|立即打开|app.{0,4}(内|中)?打开|open\\s+in\\s+app|open\\s+app|get\\s+the\\s+app/i;var idre=/(open.?app|openapp|open_app|launch.?app|go.?app|app.?open|open.?client|openbtn|open-btn|jumpapp|jump_app)/i;var docs=[];try{docs.push(document);}catch(e){}try{for(var f=0;f<window.frames.length&&f<6;f++){try{var d=window.frames[f].document;if(d&&d.documentElement)docs.push(d);}catch(e){}}}catch(e){}var clicked=[];var count=0;for(var di=0;di<docs.length&&count<10;di++){var doc=docs[di];var nodes=doc.querySelectorAll('a,button,[role=button],[onclick],div,span,p,img,li');for(var i=0;i<nodes.length&&i<4000&&count<10;i++){var el=nodes[i];if(!el||el.__hlClicked)continue;if(el.children&&el.children.length>4)continue;var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t.length>28)t='';var attr=((el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-action')||'')+' '+(el.getAttribute('alt')||''));var hit=(t.length>0&&re.test(t))||re.test(attr)||idre.test(attr);if(!hit)continue;el.__hlClicked=true;var label=(t||attr||'?').replace(/\\s+/g,' ').substring(0,24);try{el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(e){}try{if(typeof el.click==='function')el.click();}catch(e){}clicked.push(label);count++;}}window.__hlClickCount=(window.__hlClickCount||0)+count;var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,added:count,clicked:clicked});}catch(e){return JSON.stringify({cap:[],clicks:0,added:0,clicked:[]});}})()"
+        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去|进入|立即).{0,8}(app|客户端|应用)|在.{0,6}(app|应用).{0,6}打开|立即打开|app.{0,4}(内|中)?打开|open\\s+in\\s+app|open\\s+app|get\\s+the\\s+app/i;var idre=/(open.?app|openapp|open_app|launch.?app|go.?app|app.?open|open.?client|openbtn|open-btn|jumpapp|jump_app)/i;var docs=[];try{docs.push(document);}catch(e){}try{for(var f=0;f<window.frames.length&&f<6;f++){try{var d=window.frames[f].document;if(d&&d.documentElement)docs.push(d);}catch(e){}}}catch(e){}function lbl(el){var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t)return t.substring(0,24);var a=(el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('alt')||el.getAttribute('title')||el.id||''))||'';return String(a).replace(/\\s+/g,' ').substring(0,24);}var cands=[];for(var di=0;di<docs.length;di++){var doc=docs[di];try{var ii=doc.querySelectorAll('a,button,[role=button],[onclick],input[type=button],input[type=submit]');var i;var el,t,attr;for(i=0;i<ii.length&&i<1200;i++){el=ii[i];if(!el||el.__hlClicked)continue;t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();attr=(el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('alt')||'')+' '+(el.getAttribute('title')||'')+' '+(el.getAttribute('data-action')||'');if((t.length>0&&t.length<=28&&re.test(t))||re.test(attr)||idre.test(attr))cands.push({el:el,label:lbl(el),score:3});}var gg=doc.querySelectorAll('div,span,p,img,li');for(i=0;i<gg.length&&i<2500;i++){el=gg[i];if(!el||el.__hlClicked)continue;if(el.children&&el.children.length>6)continue;t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t.length===0||t.length>28||!re.test(t))continue;cands.push({el:el,label:lbl(el),score:1});}}catch(e){}}cands.sort(function(a,b){return b.score-a.score;});var clicked=[];var count=0;for(var c=0;c<cands.length&&count<12;c++){var e2=cands[c].el;if(e2.__hlClicked)continue;e2.__hlClicked=true;try{e2.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));}catch(e){}try{e2.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(e){}try{if(typeof e2.click==='function')e2.click();}catch(e){}clicked.push(cands[c].label);count++;try{var inner=e2.querySelector&&e2.querySelector('a,button,[role=button],[onclick]');if(inner&&!inner.__hlClicked){inner.__hlClicked=true;try{inner.click();}catch(e){}}}catch(e){}}window.__hlClickCount=(window.__hlClickCount||0)+count;var cap=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:cap,clicks:window.__hlClickCount||0,added:count,clicked:clicked});}catch(e){return JSON.stringify({cap:[],clicks:0,added:0,clicked:[]});}})()"
 
         // 收集渲染后的 DOM 属性 / 整段 HTML（最多 300KB），交给 Kotlin 正则再筛
         val collectJs = "(function(){try{var out=[];var attrs=['href','src','data-href','data-url','data-scheme','data-deeplink','data-link','data-appurl','data-action','onclick'];var docs=[];try{docs.push(document);}catch(e){}try{for(var f=0;f<window.frames.length&&f<6;f++){try{var d=window.frames[f].document;if(d&&d.documentElement)docs.push(d);}catch(e){}}}catch(e){}for(var di=0;di<docs.length;di++){var doc=docs[di];try{var els=doc.querySelectorAll('[href],[src],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[data-appurl],[data-action],[onclick]');for(var i=0;i<els.length&&i<900;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute&&e.getAttribute(attrs[j]);if(v)out.push(String(v).substring(0,500));}}var html=doc.documentElement?doc.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);}catch(e){}}var frames=0;try{frames=window.frames.length;}catch(e){}var dl=0;try{var bt=(document.body&&document.body.innerText)||'';if(/(下载|安装).{0,8}(app|客户端|应用|体验)|立即体验|去应用商店|前往应用商店|应用商店下载|download.{0,8}app/i.test(String(bt).substring(0,20000)))dl=1;}catch(e){}var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,items:out,frames:frames,dl:dl});}catch(e){return JSON.stringify({cap:[],clicks:0,items:[],frames:0});}})()"
@@ -305,7 +354,11 @@ class MainActivity : FlutterActivity() {
                 wv.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val u = request?.url?.toString() ?: return false
-                        if (u.startsWith("http://") || u.startsWith("https://")) return false
+                        if (u.startsWith("http://") || u.startsWith("https://")) {
+                            // 中间跳转页（zlink 等）常把真正的 App 地址放在 scheme= / android_scheme= 参数里，顺手提取
+                            extractProbeLinks(u, captured)
+                            return false
+                        }
                         if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
                         extractProbeLinks(u, captured)
                         return true
@@ -314,7 +367,10 @@ class MainActivity : FlutterActivity() {
                     @Deprecated("Deprecated in Java")
                     override fun shouldOverrideUrlLoading(view: WebView?, u: String?): Boolean {
                         if (u.isNullOrEmpty()) return false
-                        if (u.startsWith("http://") || u.startsWith("https://")) return false
+                        if (u.startsWith("http://") || u.startsWith("https://")) {
+                            extractProbeLinks(u, captured)
+                            return false
+                        }
                         if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
                         extractProbeLinks(u, captured)
                         return true
@@ -322,6 +378,7 @@ class MainActivity : FlutterActivity() {
 
                     override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, u, favicon)
+                        if (!u.isNullOrEmpty()) extractProbeLinks(u, captured)
                         try {
                             view?.evaluateJavascript(hookJs, null)
                         } catch (_: Exception) {
@@ -372,7 +429,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {
                                 finish()
                             }
-                        }, 5300)
+                        }, 6500)
                     }
                 }
                 wv.webChromeClient = WebChromeClient()

@@ -456,14 +456,19 @@ class VideoPlatforms {
     if (platform == taobao) {
       final resolved = await _resolveTaobaoLink(rawUrl);
       if (resolved != null && resolved.isNotEmpty) {
-        final targetId = _extractTaobaoId(resolved);
-        return ParsedVideoLink(
-          platform: taobao,
-          videoId: targetId,
-          appLink: primaryAppLink(taobao, targetId),
-          resolvedUrl: resolved,
-          rawUrl: rawUrl,
-        );
+        if (platformOfUrl(resolved) == taobao) {
+          final targetId = _extractTaobaoId(resolved);
+          return ParsedVideoLink(
+            platform: taobao,
+            videoId: targetId,
+            appLink: primaryAppLink(taobao, targetId),
+            resolvedUrl: resolved,
+            rawUrl: rawUrl,
+          );
+        }
+        // 淘宝分享短链跳到淘宝/天猫以外的页面（淘宝旗下其它 App 或外站）：不硬套淘宝，
+        // 交给通用识别按最终页面判断目标 App
+        return ParsedVideoLink(platform: generic, resolvedUrl: resolved, rawUrl: rawUrl);
       }
     }
 
@@ -477,7 +482,7 @@ class VideoPlatforms {
       }
       if (resolved != null && resolved.isNotEmpty) {
         final resolvedId = extractVideoId(pinduoduo, resolved);
-        if (resolvedId != null) {
+        if (resolvedId != null && platformOfUrl(resolved) == pinduoduo) {
           return ParsedVideoLink(
             platform: pinduoduo,
             videoId: resolvedId,
@@ -499,7 +504,10 @@ class VideoPlatforms {
       }
       if (resolved != null && resolved.isNotEmpty) {
         final resolvedPlatform = platformOfUrl(resolved);
-        final effectivePlatform = resolvedPlatform != generic ? resolvedPlatform : platform;
+        // 只有最终域名仍属于某个内置平台时才按平台算；短链跳到别的域名
+        // （如 v.douyin.com → life.scsjsd.com 抖省省生活页、淘宝客短链 → 淘宝旗下其它 App 的域名）时，
+        // 不能继续按原平台（抖音 / 淘宝）硬套，变成普通网页交给通用识别（系统匹配 + 页面/WebView 探针）判断真实目标 App
+        final effectivePlatform = resolvedPlatform;
         final resolvedId = extractVideoId(effectivePlatform, resolved);
         final appId = await _resolveAppId(effectivePlatform, resolvedId);
         return ParsedVideoLink(
@@ -637,6 +645,8 @@ class VideoPlatforms {
     'http', 'https', 'javascript', 'mailto', 'tel', 'sms', 'data', 'file', 'content', 'about',
     'blob', 'ftp', 'ftps', 'ws', 'wss', 'intent', 'market', 'android', 'vnd', 'magnet', 'ed2k',
     'thunder', 'urn', 'view-source',
+    // WebView JSBridge 传输用的假 scheme，不是真正的跳转地址
+    'nativeapp', 'bds',
     // 支付类 scheme 不当作网页的 App 跳转目标（很多购物页里都混着 alipays:// 支付链接）
     'alipays', 'alipay', 'alipayqr', 'alipayhk', 'unionpay',
   };
@@ -757,6 +767,8 @@ class VideoPlatforms {
     }
     final lower = v.toLowerCase();
     if (lower.startsWith('http://') || lower.startsWith('https://')) return null;
+    // WebView JSBridge 用来和宿主通信的假地址（bytedance://dispatch_message/、nativeapp://…），不是内容跳转
+    if (lower.contains('dispatch_message') || lower.contains('setresult') || lower.contains('__jsbridge')) return null;
     final idx = v.indexOf('://');
     if (idx <= 0) return null;
     final scheme = v.substring(0, idx).toLowerCase();

@@ -32,6 +32,10 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
   String _keyword = '';
   int _loadSeq = 0;
 
+  // 多选状态：长按卡片进入，可勾选多条一起删除
+  bool _selecting = false;
+  final Set<int> _selectedIds = <int>{};
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +60,10 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
       setState(() {
         _videos = rows;
         _loading = false;
+        if (_selectedIds.isNotEmpty) {
+          final alive = rows.where((v) => v.id != null).map((v) => v.id!).toSet();
+          _selectedIds.removeWhere((id) => !alive.contains(id));
+        }
       });
     } catch (_) {
       if (!mounted || seq != _loadSeq) return;
@@ -334,6 +342,87 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
     messenger.showSnackBar(SnackBar(content: Text('已删除分类「$name」')));
   }
 
+  // ------------------------------------------------------------ 多选
+
+  void _enterSelection(VideoItem video) {
+    final id = video.id;
+    if (id == null) return;
+    setState(() {
+      _selecting = true;
+      _selectedIds.add(id);
+    });
+  }
+
+  void _toggleSelection(VideoItem video) {
+    final id = video.id;
+    if (id == null) return;
+    setState(() {
+      if (!_selectedIds.add(id)) _selectedIds.remove(id);
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      final all = _videos.where((v) => v.id != null).map((v) => v.id!).toList();
+      if (all.isNotEmpty && _selectedIds.length == all.length) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds.addAll(all);
+      }
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    final ids = _selectedIds.toList();
+    if (ids.isEmpty) return;
+    final provider = context.read<CollectionProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          '删除选中的 ${ids.length} 条链接？',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink),
+        ),
+        content: const Text(
+          '删除后这些记录就找不回了，原平台上的内容不受影响。',
+          style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消', style: TextStyle(color: AppColors.sub)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    for (final id in ids) {
+      await provider.deleteVideo(id);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+    _load();
+    messenger.showSnackBar(SnackBar(content: Text('已删除 ${ids.length} 条链接')));
+  }
+
   // ------------------------------------------------------------ 界面
 
   Widget _buildSearchField() {
@@ -395,6 +484,10 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
         final video = _videos[index];
         return VideoCard(
           video: video,
+          selecting: _selecting,
+          selected: video.id != null && _selectedIds.contains(video.id),
+          onSelect: () => _toggleSelection(video),
+          onLongPress: () => _enterSelection(video),
           onOpen: () => _openVideo(video),
           onMore: () => _showVideoActions(video),
         );
@@ -404,54 +497,107 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_categoryName, overflow: TextOverflow.ellipsis),
-        actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded, color: AppColors.inkSoft),
-            tooltip: '分类操作',
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            color: Colors.white,
-            onSelected: (value) {
-              if (value == 'rename') {
-                _renameCategory();
-              } else if (value == 'delete') {
-                _deleteCategory();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem<String>(
-                value: 'rename',
-                child: Text('重命名分类', style: TextStyle(fontSize: 14.5, color: AppColors.ink)),
+    final allCount = _videos.where((v) => v.id != null).length;
+    final allSelected = allCount > 0 && _selectedIds.length == allCount;
+
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _selecting) _exitSelection();
+      },
+      child: Scaffold(
+        appBar: _selecting
+            ? AppBar(
+                leading: IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: '退出多选',
+                  onPressed: _exitSelection,
+                ),
+                title: Text('已选择 ${_selectedIds.length} 项'),
+                actions: [
+                  TextButton(
+                    onPressed: allCount == 0 ? null : _toggleSelectAll,
+                    child: Text(
+                      allSelected ? '取消全选' : '全选',
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              )
+            : AppBar(
+                title: Text(_categoryName, overflow: TextOverflow.ellipsis),
+                actions: [
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert_rounded, color: AppColors.inkSoft),
+                    tooltip: '分类操作',
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    color: Colors.white,
+                    onSelected: (value) {
+                      if (value == 'rename') {
+                        _renameCategory();
+                      } else if (value == 'delete') {
+                        _deleteCategory();
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem<String>(
+                        value: 'rename',
+                        child: Text('重命名分类', style: TextStyle(fontSize: 14.5, color: AppColors.ink)),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Text('删除分类', style: TextStyle(fontSize: 14.5, color: AppColors.danger)),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              PopupMenuItem<String>(
-                value: 'delete',
-                child: Text('删除分类', style: TextStyle(fontSize: 14.5, color: AppColors.danger)),
-              ),
-            ],
-          ),
-        ],
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: _buildSearchField(),
+            ),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+        floatingActionButton: _keyword.isEmpty && !_selecting
+            ? FloatingActionButton.extended(
+                onPressed: () => _openAdd(),
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 2,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('添加链接', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              )
+            : null,
+        bottomNavigationBar: _selecting
+            ? SafeArea(
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: AppColors.cardBorder)),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: SizedBox(
+                    height: 46,
+                    child: FilledButton.icon(
+                      onPressed: _selectedIds.isEmpty ? null : _deleteSelected,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFFE9C4BC),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                      label: Text(_selectedIds.isEmpty ? '删除选中的链接' : '删除选中的 ${_selectedIds.length} 条链接'),
+                    ),
+                  ),
+                ),
+              )
+            : null,
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: _buildSearchField(),
-          ),
-          Expanded(child: _buildBody()),
-        ],
-      ),
-      floatingActionButton: _keyword.isEmpty
-          ? FloatingActionButton.extended(
-              onPressed: () => _openAdd(),
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              elevation: 2,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('添加链接', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            )
-          : null,
     );
   }
 }
