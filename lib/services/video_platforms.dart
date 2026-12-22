@@ -128,6 +128,19 @@ class VideoPlatforms {
     return links;
   }
 
+  /// 各平台 App 的包名候选（用于 Android Intent 点名启动，按主 App → 衍生版排序）
+  static List<String> appPackages(String platform) {
+    if (platform == douyin) return const <String>['com.ss.android.ugc.aweme', 'com.ss.android.ugc.aweme.lite'];
+    if (platform == bilibili) return const <String>['tv.danmaku.bili', 'tv.danmaku.bilibiliHD'];
+    if (platform == kuaishou) return const <String>['com.smile.gifmaker'];
+    if (platform == xiaohongshu) return const <String>['com.xingin.xhs'];
+    if (platform == youtube) return const <String>['com.google.android.youtube'];
+    if (platform == zhihu) return const <String>['com.zhihu.android'];
+    if (platform == weibo) return const <String>['com.sina.weibo'];
+    if (platform == wechat) return const <String>['com.tencent.mm'];
+    return const <String>[];
+  }
+
   /// 平台网页版地址（用 ACTION_VIEW 发出，装了对应 App 且系统认可 App Links 时会直接用 App 打开）
   static String? webLink(String platform, String? videoId) {
     if (videoId == null || videoId.isEmpty) return null;
@@ -322,14 +335,14 @@ class VideoPlatforms {
     if (videoId == null || videoId.isEmpty) return null;
     if (platform == bilibili) {
       if (videoId.startsWith('av')) return videoId.substring(2);
-      if (videoId.startsWith('BV')) return _fetchBilibiliAid(videoId);
+      if (videoId.startsWith('BV')) return fetchBilibiliAid(videoId);
     }
     // 抖音、YouTube、小红书等直接用 videoId 拼 scheme；知乎的 id 自带类型前缀
     return null;
   }
 
   /// 用 B 站公开接口把 BV 号换成 av 数字号（失败返回 null，跳转时退回 BV 直链）
-  static Future<String?> _fetchBilibiliAid(String bvid) async {
+  static Future<String?> fetchBilibiliAid(String bvid) async {
     final client = http.Client();
     try {
       final uri = Uri.parse('https://api.bilibili.com/x/web-interface/view?bvid=$bvid');

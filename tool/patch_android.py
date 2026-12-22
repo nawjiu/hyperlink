@@ -18,35 +18,35 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="snssdk1128"/>
+            <data android:scheme="snssdk1128" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="bilibili"/>
+            <data android:scheme="bilibili" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="vnd.youtube"/>
+            <data android:scheme="vnd.youtube" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="kwai"/>
+            <data android:scheme="kwai" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="xhsdiscover"/>
+            <data android:scheme="xhsdiscover" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="zhihu"/>
+            <data android:scheme="zhihu" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="https"/>
+            <data android:scheme="https" android:host="*"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="http"/>
+            <data android:scheme="http" android:host="*"/>
         </intent>
     </queries>
 """

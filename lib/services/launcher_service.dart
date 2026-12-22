@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/video_item.dart';
@@ -5,7 +8,7 @@ import 'video_platforms.dart';
 
 /// 打开链接的结果
 class LaunchOutcome {
-  /// 成功打开（可能是对应 App 的深链，也可能是系统把网页地址交给了对应 App），不需要提示
+  /// 成功打开（对应 App 深链或系统路由成功），不需要提示
   const LaunchOutcome.success()
       : ok = true,
         message = null;
@@ -21,33 +24,71 @@ class LaunchOutcome {
 }
 
 /// 打开收藏的链接，尽量直达对应 App：
-/// ① 平台 App 的 scheme 候选（逐个尝试）
-/// ② 平台网页版地址（ACTION_VIEW 发出：装了对应 App 且支持 App Links 时系统会直接用 App 打开）
-/// ③ 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
+/// ① 指定包名 + App 深链（Android Intent 直接点名 App，不依赖 canLaunchUrl 的可见性判断，也不会被浏览器截走）
+/// ② 不指定包名直接发深链，交给系统
+/// ③ 平台网页地址：先点名交给对应 App（走它自己的 App Links 逻辑），再交给系统（App 优先、浏览器兜底）
+/// ④ 解析后的最终地址 / 原始链接：先按平台包名试，再交给系统
 class LauncherService {
   LauncherService._();
 
+  /// android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+  static const int _flagNewTask = 268435456;
+
   static Future<LaunchOutcome> openVideo(VideoItem video) async {
     final platform = video.platform;
+    final videoId = video.videoId;
+    var appId = video.appId;
 
-    // ① 对应 App 的深链，可能有多个候选（比如 B 站先试 av 号再试 BV 号）
-    for (final url in VideoPlatforms.appLinks(platform, video.videoId, appId: video.appId)) {
-      if (await _tryLaunch(url)) {
+    // 老数据里可能没存 B 站 av 号，这里现场补一次（失败就继续用 BV 号试）
+    if (platform == VideoPlatforms.bilibili &&
+        (appId == null || appId.isEmpty) &&
+        videoId != null &&
+        videoId.startsWith('BV')) {
+      appId = await VideoPlatforms.fetchBilibiliAid(videoId);
+    }
+
+    final appLinks = VideoPlatforms.appLinks(platform, videoId, appId: appId);
+    final packages = VideoPlatforms.appPackages(platform);
+
+    // ① 指定包名 + App 深链
+    for (final pkg in packages) {
+      for (final link in appLinks) {
+        if (await _launchWithPackage(pkg, link)) {
+          return const LaunchOutcome.success();
+        }
+      }
+    }
+
+    // ② 不指定包名，直接发深链
+    for (final link in appLinks) {
+      if (await _launch(link)) {
         return const LaunchOutcome.success();
       }
     }
 
-    // ② 平台网页版（系统路由：对应 App 优先，其次浏览器）
-    final webUrl = VideoPlatforms.webLink(platform, video.videoId);
-    if (webUrl != null && await _tryLaunch(webUrl)) {
-      return const LaunchOutcome.success();
+    // ③ 平台网页地址：先点名交给对应 App，再交给系统
+    final webUrl = VideoPlatforms.webLink(platform, videoId);
+    if (webUrl != null) {
+      for (final pkg in packages) {
+        if (await _launchWithPackage(pkg, webUrl)) {
+          return const LaunchOutcome.success();
+        }
+      }
+      if (await _launch(webUrl)) {
+        return const LaunchOutcome.success();
+      }
     }
 
-    // ③ 解析后的最终地址 / 原始链接
+    // ④ 解析后的最终地址 / 原始链接
     for (final raw in <String?>[video.resolvedUrl, video.rawLink]) {
       final url = _normalizeUrl(raw);
       if (url == null) continue;
-      if (await _tryLaunch(url)) {
+      for (final pkg in packages) {
+        if (await _launchWithPackage(pkg, url)) {
+          return const LaunchOutcome.success();
+        }
+      }
+      if (await _launch(url)) {
         return const LaunchOutcome.fallback('已打开链接；如果没跳到对应 App，可以在打开的页面里继续前往');
       }
     }
@@ -62,11 +103,26 @@ class LauncherService {
     return url.startsWith('http') ? url : 'https://$url';
   }
 
-  static Future<bool> _tryLaunch(String url) async {
+  /// 用 Android Intent 明确点名某个包来打开 URL；App 没装或不认这个地址会抛异常 → 返回 false
+  static Future<bool> _launchWithPackage(String package, String url) async {
+    if (!Platform.isAndroid) return false;
     try {
-      final uri = Uri.parse(url);
-      if (!await canLaunchUrl(uri)) return false;
-      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      await AndroidIntent(
+        action: 'android.intent.action.VIEW',
+        data: url,
+        package: package,
+        flags: const <int>[_flagNewTask],
+      ).launch();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 不指定包名，交给系统按 ACTION_VIEW 处理（App 优先，浏览器兜底）
+  static Future<bool> _launch(String url) async {
+    try {
+      return await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (_) {
       return false;
     }
