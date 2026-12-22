@@ -459,8 +459,9 @@ class VideoPlatforms {
   }
 
   static Future<({String html, String finalUri})?> _fetchHtml(http.Client client, String url) async {
-    var current = Uri.tryParse(url.trim());
-    if (current == null || (current.scheme != 'http' && current.scheme != 'https')) return null;
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) return null;
+    var current = parsed; // 非空 Uri，循环里会跟着重定向更新
     for (var hop = 0; hop < 5; hop++) {
       final request = http.Request('GET', current)
         ..followRedirects = false
