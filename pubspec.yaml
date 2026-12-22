@@ -1,7 +1,7 @@
-name: recipe_book
-description: "菜谱本 - 把抖音做菜视频变成搜得到的菜谱（Android）"
+name: piandan
+description: "片单 - 通用型视频收藏：把各平台想看的视频按分类收好"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -32,6 +32,6 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/icon/icon.png"
-  adaptive_icon_background: "#FF5A3C"
+  adaptive_icon_background: "#625BF6"
   adaptive_icon_foreground: "assets/icon/icon.png"
   min_sdk_android: 23

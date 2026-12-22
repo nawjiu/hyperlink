@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""CI 里生成 android/ 之后，把模板的 AndroidManifest.xml 改成菜谱本需要的配置。
+"""CI 里生成 android/ 之后，把模板的 AndroidManifest.xml 改成片单需要的配置。
 
 做的事情：
-1. 应用名改成中文「菜谱本」
+1. 应用名改成中文「片单」
 2. 加上 INTERNET / ACCESS_NETWORK_STATE 权限
-3. 加上 <queries>，让 Android 11+ 的 canLaunchUrl 能探测抖音 scheme 和浏览器
+3. 加上 <queries>，让 Android 11+ 的 canLaunchUrl 能探测各视频 App 的 scheme 和浏览器
 """
 import pathlib
 import re
@@ -12,13 +12,29 @@ import sys
 
 MANIFEST = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 
-APP_LABEL = "菜谱本"
+APP_LABEL = "片单"
 EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="snssdk1128"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="bilibili"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="vnd.youtube"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="kwai"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="xhsdiscover"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>

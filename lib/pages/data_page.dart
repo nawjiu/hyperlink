@@ -7,12 +7,19 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../models/recipe.dart';
-import '../providers/recipe_provider.dart';
+import '../app_style.dart';
+import '../models/video_item.dart';
+import '../providers/collection_provider.dart';
 import '../services/backup_service.dart';
+import '../widgets/action_tile.dart';
+import 'export_pick_page.dart';
+import 'import_mapping_page.dart';
 import 'import_pick_page.dart';
 
-/// 备份与恢复：导出成 .json 文件分享出去；导入时可选 全部导入 / 部分导入 / 完整覆盖
+/// 导入导出：
+/// - 导出：全部导出，或勾选部分分类导出
+/// - 导入：选 .json 文件后，可选 全部导入 / 部分导入 / 完整覆盖；
+///   合并类导入支持把文件里的每个分类「合并到现有分类」或「按原名新建分类」，并且自动去重
 class DataPage extends StatefulWidget {
   const DataPage({super.key});
 
@@ -23,43 +30,120 @@ class DataPage extends StatefulWidget {
 class _DataPageState extends State<DataPage> {
   bool _busy = false;
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   // ---------------------------------------------------------------- 导出
 
-  Future<void> _export() async {
+  /// 点「导出」先选：全部导出 or 勾选分类导出
+  Future<void> _openExportSheet() async {
     if (_busy) return;
-    final provider = context.read<RecipeProvider>();
+    final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
+
+    final grouped = await provider.exportGrouped();
+    final totalVideos = grouped.values.fold<int>(0, (sum, list) => sum + list.length);
+    if (!mounted) return;
+    if (totalVideos == 0) {
+      messenger.showSnackBar(const SnackBar(content: Text('还没有视频可以导出，先去加几个吧')));
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SheetHandle(),
+                const SizedBox(height: 16),
+                const Text(
+                  '导出方式',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '手机上现在共有 ${grouped.length} 个分类、$totalVideos 个视频',
+                  style: const TextStyle(fontSize: 13.5, color: AppColors.sub),
+                ),
+                const SizedBox(height: 14),
+                _OptionTile(
+                  icon: Icons.inventory_2_rounded,
+                  color: AppColors.primary,
+                  background: AppColors.primarySoft,
+                  title: '全部导出',
+                  subtitle: '把全部 ${grouped.length} 个分类、$totalVideos 个视频打包成一个备份文件',
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _doExport(grouped);
+                  },
+                ),
+                const SizedBox(height: 10),
+                _OptionTile(
+                  icon: Icons.checklist_rounded,
+                  color: AppColors.info,
+                  background: AppColors.infoSoft,
+                  title: '选择分类导出',
+                  subtitle: '只导出你勾选的分类，方便把某一类单独分享给朋友',
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    await _exportSelectedCategories(grouped);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _exportSelectedCategories(Map<String, List<VideoItem>> grouped) async {
+    final categories = context.read<CollectionProvider>().categories;
+    final selectedNames = await Navigator.of(context).push<List<String>>(
+      MaterialPageRoute(builder: (_) => ExportPickPage(categories: categories)),
+    );
+    if (selectedNames == null || selectedNames.isEmpty || !mounted) return;
+
+    final subset = <String, List<VideoItem>>{};
+    for (final name in selectedNames) {
+      subset[name] = grouped[name] ?? <VideoItem>[];
+    }
+    await _doExport(subset);
+  }
+
+  Future<void> _doExport(Map<String, List<VideoItem>> grouped) async {
+    if (_busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final totalVideos = grouped.values.fold<int>(0, (sum, list) => sum + list.length);
+    if (totalVideos == 0) {
+      messenger.showSnackBar(const SnackBar(content: Text('选中的分类里没有视频')));
+      return;
+    }
 
     setState(() => _busy = true);
     try {
-      final recipes = await provider.allRecipes();
-      if (recipes.isEmpty) {
-        messenger.showSnackBar(const SnackBar(content: Text('还没有菜谱可以导出，先添加几道菜吧')));
-        return;
-      }
-
-      final json = BackupService.encode(recipes);
+      final json = BackupService.encode(grouped);
       final dir = await getTemporaryDirectory();
       final now = DateTime.now();
       String two(int v) => v.toString().padLeft(2, '0');
       final stamp = '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
-      final file = File('${dir.path}/caipuben-backup-$stamp.json');
+      final file = File('${dir.path}/piandan-backup-$stamp.json');
       await file.writeAsString(json, flush: true);
 
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'application/json')],
-          subject: '菜谱本备份',
-          text: '菜谱本备份，共 ${recipes.length} 条菜谱（用菜谱本 App 导入即可）',
+          subject: '片单备份',
+          text: '片单备份：${grouped.length} 个分类，$totalVideos 个视频（用片单 App 导入即可）',
         ),
       );
       if (mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('已生成备份文件（${recipes.length} 条菜谱），选个应用发给朋友或存起来吧')),
+          SnackBar(content: Text('已生成备份文件（${grouped.length} 个分类 · $totalVideos 个视频），选个应用发给朋友或存起来吧')),
         );
       }
     } catch (e) {
@@ -73,11 +157,11 @@ class _DataPageState extends State<DataPage> {
 
   // ---------------------------------------------------------------- 导入
 
-  Future<void> _import() async {
+  Future<void> _pickImportFile() async {
     if (_busy) return;
     final messenger = ScaffoldMessenger.of(context);
 
-    BackupParseResult? parsed;
+    BackupData? data;
     setState(() => _busy = true);
     try {
       final PlatformFile? file = await FilePicker.pickFile(type: FileType.any);
@@ -85,7 +169,7 @@ class _DataPageState extends State<DataPage> {
 
       final bytes = await file.readAsBytes();
       if (bytes.length > 5 * 1024 * 1024) {
-        messenger.showSnackBar(const SnackBar(content: Text('文件太大了，正常的菜谱备份不会超过 5MB')));
+        messenger.showSnackBar(const SnackBar(content: Text('文件太大了，正常的备份文件不会超过 5MB')));
         return;
       }
 
@@ -94,26 +178,26 @@ class _DataPageState extends State<DataPage> {
         messenger.showSnackBar(SnackBar(content: Text(result.error ?? '文件格式不对')));
         return;
       }
-      parsed = result;
+      data = result;
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('读取文件失败：$e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
 
-    if (parsed != null && mounted) {
-      await _showImportOptions(parsed);
+    if (data != null && mounted) {
+      await _showImportOptions(data);
     }
   }
 
-  Future<void> _showImportOptions(BackupParseResult parsed) async {
-    final provider = context.read<RecipeProvider>();
+  Future<void> _showImportOptions(BackupData data) async {
+    final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    final items = parsed.items;
-    final totalNow = provider.totalCount;
-    final summary = parsed.invalidCount > 0
-        ? '文件里共 ${items.length} 条菜谱（另有 ${parsed.invalidCount} 条格式不对，已忽略）'
-        : '文件里共 ${items.length} 条菜谱';
+    final totalVideos = provider.totalVideos;
+    final totalCategories = provider.categories.length;
+    final summary = data.invalidCount > 0
+        ? '文件里共 ${data.videoCount} 个视频、${data.categoryCount} 个分类（另有 ${data.invalidCount} 条格式不对，已忽略）'
+        : '文件里共 ${data.videoCount} 个视频、${data.categoryCount} 个分类';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -128,71 +212,53 @@ class _DataPageState extends State<DataPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(color: const Color(0xFFE0D6D0), borderRadius: BorderRadius.circular(2)),
-                  ),
-                ),
+                const SheetHandle(),
                 const SizedBox(height: 16),
-                const Text('选择导入方式', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF2B2320))),
+                const Text(
+                  '选择导入方式',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink),
+                ),
                 const SizedBox(height: 6),
-                Text(summary, style: const TextStyle(fontSize: 13.5, color: Color(0xFF9A8C85))),
-                const SizedBox(height: 16),
-                _ImportOptionTile(
+                Text(summary, style: const TextStyle(fontSize: 13.5, color: AppColors.sub)),
+                const SizedBox(height: 14),
+                _OptionTile(
                   icon: Icons.playlist_add_check_rounded,
-                  color: const Color(0xFFFF5A3C),
-                  background: const Color(0xFFFFEDE6),
+                  color: AppColors.primary,
+                  background: AppColors.primarySoft,
                   title: '全部导入',
-                  subtitle: '把文件里的 ${items.length} 条菜谱加进来，手机里已有的相同菜谱自动跳过',
-                  onTap: () async {
+                  subtitle: '导入文件里的全部视频。下一步可选每个分类合并到哪、或按原名新建；重复的自动跳过',
+                  onTap: () {
                     Navigator.pop(sheetContext);
-                    final out = await provider.importMerge(items);
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          out.skipped > 0 ? '已导入 ${out.imported} 条，跳过 ${out.skipped} 条已有的' : '已导入 ${out.imported} 条菜谱',
-                        ),
-                      ),
-                    );
+                    _startImport(data, partial: false);
                   },
                 ),
                 const SizedBox(height: 10),
-                _ImportOptionTile(
+                _OptionTile(
                   icon: Icons.checklist_rounded,
-                  color: const Color(0xFF2E7DD1),
-                  background: const Color(0xFFE8F1FC),
+                  color: AppColors.info,
+                  background: AppColors.infoSoft,
                   title: '部分导入',
-                  subtitle: '进入列表，自己想导入哪几条就勾哪几条',
-                  onTap: () async {
+                  subtitle: '先选每个分类导入到哪，再进入列表勾选要导入的视频；重复的自动跳过',
+                  onTap: () {
                     Navigator.pop(sheetContext);
-                    final existing = await provider.allRecipes();
-                    final existingKeys = existing.map((r) => r.dedupeKey).toSet();
-                    if (!mounted) return;
-                    final selected = await Navigator.of(context).push<List<Recipe>>(
-                      MaterialPageRoute(
-                        builder: (_) => ImportPickPage(items: items, existingKeys: existingKeys),
-                      ),
-                    );
-                    if (selected == null || selected.isEmpty || !mounted) return;
-                    final out = await provider.importMerge(selected);
-                    messenger.showSnackBar(SnackBar(content: Text('已导入 ${out.imported} 条菜谱')));
+                    _startImport(data, partial: true);
                   },
                 ),
                 const SizedBox(height: 10),
-                _ImportOptionTile(
+                _OptionTile(
                   icon: Icons.warning_amber_rounded,
-                  color: const Color(0xFFD9482B),
-                  background: const Color(0xFFFDEBE6),
+                  color: AppColors.danger,
+                  background: AppColors.dangerSoft,
                   title: '完整覆盖',
-                  subtitle: '清空手机上现有的 $totalNow 条菜谱，只保留文件里的 ${items.length} 条',
+                  subtitle: '清空手机上现有的 $totalCategories 个分类、$totalVideos 个视频，完全按文件里的分类和视频替换',
                   onTap: () async {
                     Navigator.pop(sheetContext);
-                    final confirmed = await _confirmReplace(totalNow, items.length);
+                    final confirmed = await _confirmReplace(totalCategories, totalVideos, data);
                     if (confirmed != true || !mounted) return;
-                    final out = await provider.importReplace(items);
-                    messenger.showSnackBar(SnackBar(content: Text('已用文件里的 ${out.imported} 条菜谱覆盖完成')));
+                    final out = await provider.importReplace(data.drafts);
+                    messenger.showSnackBar(
+                      SnackBar(content: Text('已用文件里的 ${out.importedVideos} 个视频（${out.addedCategories} 个分类）覆盖完成')),
+                    );
                   },
                 ),
               ],
@@ -203,21 +269,102 @@ class _DataPageState extends State<DataPage> {
     );
   }
 
-  Future<bool?> _confirmReplace(int currentCount, int incomingCount) {
+  /// 合并类导入：先选分类映射，部分导入再进勾选页，然后统一交给 provider 去重入库
+  Future<void> _startImport(BackupData data, {required bool partial}) async {
+    final provider = context.read<CollectionProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    // 按文件里的顺序归并出源分类
+    final sourceCategories = <ImportSourceCategory>[];
+    final indexByName = <String, int>{};
+    for (final draft in data.drafts) {
+      final name = draft.categoryName.trim().isEmpty ? '未分类' : draft.categoryName.trim();
+      final key = name.toLowerCase();
+      final idx = indexByName[key];
+      if (idx == null) {
+        indexByName[key] = sourceCategories.length;
+        sourceCategories.add(ImportSourceCategory(name: name, count: 1));
+      } else {
+        final old = sourceCategories[idx];
+        sourceCategories[idx] = ImportSourceCategory(name: old.name, count: old.count + 1);
+      }
+    }
+
+    final mapping = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(
+        builder: (_) => ImportMappingPage(
+          sourceCategories: sourceCategories,
+          existing: provider.categories,
+          isPartial: partial,
+        ),
+      ),
+    );
+    if (mapping == null || !mounted) return;
+
+    final drafts = data.drafts.map((d) => _remapDraft(d, mapping)).toList();
+
+    if (!partial) {
+      final out = await provider.importMerge(drafts);
+      messenger.showSnackBar(SnackBar(content: Text(_mergeMessage(out))));
+      return;
+    }
+
+    final existing = await provider.allVideos();
+    final existingKeys = existing.map((v) => v.dedupeKey).toSet();
+    if (!mounted) return;
+
+    final selected = await Navigator.of(context).push<List<VideoDraft>>(
+      MaterialPageRoute(
+        builder: (_) => ImportPickPage(drafts: drafts, existingKeys: existingKeys),
+      ),
+    );
+    if (selected == null || selected.isEmpty || !mounted) return;
+
+    final out = await provider.importMerge(selected);
+    messenger.showSnackBar(SnackBar(content: Text(_mergeMessage(out))));
+  }
+
+  /// 按映射表把每条视频的分类名改写成目标分类名（映射表：源分类名 → 目标分类名）
+  VideoDraft _remapDraft(VideoDraft d, Map<String, String> mapping) {
+    final target = mapping[d.categoryName] ?? mapping[d.categoryName.trim()];
+    if (target == null || target == d.categoryName) return d;
+    return VideoDraft(
+      categoryName: target,
+      title: d.title,
+      note: d.note,
+      platform: d.platform,
+      videoId: d.videoId,
+      rawLink: d.rawLink,
+      resolvedUrl: d.resolvedUrl,
+      createdAt: d.createdAt,
+    );
+  }
+
+  String _mergeMessage(ImportOutcome out) {
+    final buffer = StringBuffer('已导入 ${out.importedVideos} 个视频');
+    if (out.skippedVideos > 0) buffer.write('，跳过 ${out.skippedVideos} 个重复的');
+    if (out.addedCategories > 0) buffer.write('，新建 ${out.addedCategories} 个分类');
+    return buffer.toString();
+  }
+
+  Future<bool?> _confirmReplace(int currentCategories, int currentVideos, BackupData data) {
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('确定完整覆盖？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Color(0xFF2B2320))),
+        title: const Text('确定完整覆盖？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
         content: Text(
-          '手机上现有的 $currentCount 条菜谱会全部被删除，换成文件里的 $incomingCount 条。删除后无法恢复，建议先导出一份备份。',
-          style: const TextStyle(fontSize: 14, height: 1.5, color: Color(0xFF6B5E58)),
+          '手机上的 $currentCategories 个分类、$currentVideos 个视频会被全部删除，换成文件里的 ${data.categoryCount} 个分类、${data.videoCount} 个视频。删除后无法恢复，建议先导出一份备份。',
+          style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消', style: TextStyle(color: AppColors.sub)),
+          ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD9482B), foregroundColor: Colors.white),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('覆盖并替换'),
           ),
@@ -239,7 +386,7 @@ class _DataPageState extends State<DataPage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFF3E3DB)),
+        border: Border.all(color: AppColors.cardBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -249,17 +396,17 @@ class _DataPageState extends State<DataPage> {
               Container(
                 width: 40,
                 height: 40,
-                decoration: BoxDecoration(color: const Color(0xFFFFEDE6), borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, size: 21, color: const Color(0xFFFF5A3C)),
+                decoration: BoxDecoration(color: AppColors.primarySoft, borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, size: 21, color: AppColors.primary),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: Color(0xFF2B2320))),
+                child: Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          Text(desc, style: const TextStyle(fontSize: 13.5, height: 1.55, color: Color(0xFF8A7B74))),
+          Text(desc, style: const TextStyle(fontSize: 13.5, height: 1.55, color: AppColors.sub)),
           const SizedBox(height: 14),
           action,
         ],
@@ -267,64 +414,72 @@ class _DataPageState extends State<DataPage> {
     );
   }
 
+  Widget _statBox(String value, String label) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        child: Column(
+          children: [
+            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.primary, height: 1.2)),
+            const SizedBox(height: 3),
+            Text(label, style: const TextStyle(fontSize: 12.5, color: AppColors.sub)),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<RecipeProvider>();
-    final total = provider.totalCount;
+    final provider = context.watch<CollectionProvider>();
+    final totalVideos = provider.totalVideos;
+    final totalCategories = provider.categories.length;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('备份与恢复')),
+      appBar: AppBar(title: const Text('导入导出')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(color: const Color(0xFFFFF1EA), borderRadius: BorderRadius.circular(16)),
-            child: Row(
-              children: [
-                const Icon(Icons.menu_book_rounded, size: 20, color: Color(0xFFFF5A3C)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '手机上现在共有 $total 条菜谱',
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Color(0xFF5A3A2E)),
-                  ),
-                ),
-              ],
-            ),
+          Row(
+            children: [
+              _statBox('$totalCategories', '个分类'),
+              const SizedBox(width: 12),
+              _statBox('$totalVideos', '个视频'),
+            ],
           ),
           const SizedBox(height: 14),
           _sectionCard(
             icon: Icons.ios_share_rounded,
-            title: '导出菜谱',
-            desc: total == 0
-                ? '还没有菜谱可以导出。先回到首页添加几道菜吧。'
-                : '生成一份 .json 备份文件，可以发给朋友、存到网盘，换手机时再导入。',
+            title: '导出备份',
+            desc: totalVideos == 0
+                ? '还没有视频可以导出。先回到首页添加分类和视频吧。'
+                : '生成一份 .json 备份文件，可以发给朋友、存到网盘，换手机时再导入。支持全部导出，也支持只勾选部分分类导出。',
             action: FilledButton.icon(
-              onPressed: (_busy || total == 0) ? null : _export,
+              onPressed: (_busy || totalVideos == 0) ? null : _openExportSheet,
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFF5A3C),
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
-                disabledBackgroundColor: const Color(0xFFF6D9D0),
+                disabledBackgroundColor: const Color(0xFFD9D7FB),
                 disabledForegroundColor: Colors.white,
                 minimumSize: const Size.fromHeight(48),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
                 textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
               icon: const Icon(Icons.ios_share_rounded, size: 18),
-              label: Text(total == 0 ? '还没有可导出的菜谱' : '导出全部 $total 条菜谱'),
+              label: Text(totalVideos == 0 ? '还没有可导出的视频' : '选择全部或部分分类导出'),
             ),
           ),
           const SizedBox(height: 14),
           _sectionCard(
             icon: Icons.download_rounded,
-            title: '导入菜谱',
-            desc: '选择朋友发来的或之前备份的 .json 文件。导入时可选：全部导入（合并，重复的自动跳过）、部分导入（自己勾选几条）、完整覆盖（清空后只留文件里的）。',
+            title: '导入备份',
+            desc: '选择朋友发来的或之前备份的 .json 文件（旧版「菜谱本」的备份也能导入）。\n· 全部导入 / 部分导入：可以选每个分类合并到现有分类，或按原名新建分类；同分类下「标题 + 链接」相同的视频自动跳过\n· 完整覆盖：清空现有数据，完全按文件里的分类和视频替换',
             action: OutlinedButton.icon(
-              onPressed: _busy ? null : _import,
+              onPressed: _busy ? null : _pickImportFile,
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFF5A3C),
-                side: const BorderSide(color: Color(0xFFFFB4A3)),
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: Color(0xFFC9C5FB)),
                 minimumSize: const Size.fromHeight(48),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
                 textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -335,8 +490,8 @@ class _DataPageState extends State<DataPage> {
           ),
           const SizedBox(height: 18),
           const Text(
-            '说明：备份文件里只有菜名、抖音链接和添加时间，不含视频本身；导入导出全部在本机完成，不会上传任何数据。',
-            style: TextStyle(fontSize: 12.5, height: 1.55, color: Color(0xFF9A8C85)),
+            '说明：备份文件里只有分类名、标题、备注和视频链接，不含视频本身；导入导出全部在本机完成，不会上传任何数据。',
+            style: TextStyle(fontSize: 12.5, height: 1.55, color: AppColors.sub),
           ),
         ],
       ),
@@ -344,8 +499,8 @@ class _DataPageState extends State<DataPage> {
   }
 }
 
-class _ImportOptionTile extends StatelessWidget {
-  const _ImportOptionTile({
+class _OptionTile extends StatelessWidget {
+  const _OptionTile({
     required this.icon,
     required this.color,
     required this.background,
@@ -364,7 +519,7 @@ class _ImportOptionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: const Color(0xFFFFFBF9),
+      color: const Color(0xFFFCFBFF),
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -373,7 +528,7 @@ class _ImportOptionTile extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFF3E3DB)),
+            border: Border.all(color: AppColors.cardBorder),
           ),
           child: Row(
             children: [
@@ -388,14 +543,14 @@ class _ImportOptionTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Color(0xFF2B2320))),
+                    Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
                     const SizedBox(height: 3),
-                    Text(subtitle, style: const TextStyle(fontSize: 12.5, height: 1.45, color: Color(0xFF9A8C85))),
+                    Text(subtitle, style: const TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.sub)),
                   ],
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.chevron_right_rounded, color: Color(0xFFC9BDB6)),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.hint),
             ],
           ),
         ),

@@ -34,7 +34,7 @@ jobs:
       # android/ 不入库，每次用当前 Flutter 模板重新生成，避免 Gradle / AGP 版本写死
       - name: Generate Android platform folder
         run: |
-          flutter create --platforms=android --org com.caipuben --project-name recipe_book /tmp/tpl
+          flutter create --platforms=android --org com.piandan --project-name piandan /tmp/tpl
           rm -rf android
           cp -r /tmp/tpl/android ./android
 
@@ -56,13 +56,13 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/caipuben-${GITHUB_REF_NAME}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/piandan-${GITHUB_REF_NAME}.apk"
           ls -lh dist
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: caipuben-apk
+          name: piandan-apk
           path: dist/*.apk
           retention-days: 30
 
@@ -70,25 +70,25 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: 菜谱本 ${{ github.ref_name }}
+          name: 片单 ${{ github.ref_name }}
           body: |
-            ## 菜谱本 ${{ github.ref_name }}（Android）
+            ## 片单 ${{ github.ref_name }}（Android）
 
-            把抖音里看到的做菜视频，变成搜得到、点开就看的菜谱。
+            通用型视频收藏：把各平台想看的视频，按分类收好，点一下直达原 App。
 
             ### 下载安装
-            1. 点下面的 `caipuben-${{ github.ref_name }}.apk` 下载到手机
+            1. 点下面的 `piandan-${{ github.ref_name }}.apk` 下载到手机
             2. 点安装包，允许「安装未知来源应用」后安装
-            3. 首次打开：在抖音点「分享 → 复制链接」，回到菜谱本点「添加菜谱」粘贴，起个菜名保存即可
+            3. 首次打开先新建一个分类（比如「做菜」「教程」「想看」），进去后点「添加视频」：在目标 App 里点分享 → 复制链接，回到片单粘贴、填标题（备注选填）保存
 
             ### 本版功能
-            - 粘贴抖音分享文字自动识别视频，手填菜名保存到本机
-            - 按菜名实时搜索
-            - 点卡片直接跳到抖音对应视频（没装抖音时用浏览器打开）
-            - 长按卡片：修改菜名 / 更换链接 / 复制原链接 / 删除
-            - 导出备份为 .json 文件，随时发给朋友或存网盘
-            - 导入备份可选「全部导入 / 部分导入 / 完整覆盖」
+            - 通用链接：不限抖音，B 站 / 快手 / 小红书 / 微信视频号 / YouTube / 普通网页都能存
+            - 自动识别平台，点「去 xx 看」直接跳对应 App 的视频，识别不了的用浏览器打开
+            - 分类管理：新建 / 重命名 / 删除分类，视频按分类收纳，可随时改到别的分类
+            - 每条视频可写备注；卡片默认只显示一行备注，点卡片展开看全部
+            - 按标题、备注搜索（分类内搜索 + 首页跨分类全局搜索）
+            - 备份导出为 .json；导入支持「全部导入 / 部分导入 / 完整覆盖」，也能导入旧版「菜谱本」的备份
 
-            > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的菜谱。
+            > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏。
           files: dist/*.apk
           generate_release_notes: false

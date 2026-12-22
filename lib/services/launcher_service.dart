@@ -1,11 +1,11 @@
 import 'package:url_launcher/url_launcher.dart';
 
-import '../models/recipe.dart';
-import 'douyin_parser.dart';
+import '../models/video_item.dart';
+import 'video_platforms.dart';
 
-/// 打开一条菜谱对应的抖音视频的结果
+/// 打开视频的结果
 class LaunchOutcome {
-  /// 直接成功打开抖音，不需要额外提示
+  /// 直接成功打开对应 App，不需要额外提示
   const LaunchOutcome.success()
       : ok = true,
         message = null;
@@ -20,38 +20,44 @@ class LaunchOutcome {
   final String? message;
 }
 
-/// 三级兜底跳转：抖音 App 直达 → 抖音网页 → 原始分享链接（浏览器）
+/// 打开收藏的视频：对应 App 直达 → 平台网页 → 最终地址 → 原始链接（浏览器）
 class LauncherService {
   LauncherService._();
 
-  /// 抖音 App 里视频详情页的 scheme
-  static const String _douyinScheme = 'snssdk1128://aweme/detail/';
+  static Future<LaunchOutcome> openVideo(VideoItem video) async {
+    final id = video.videoId;
+    final platform = video.platform;
 
-  static Future<LaunchOutcome> openRecipe(Recipe recipe) async {
-    if (recipe.hasVideoId) {
-      final id = recipe.videoId!;
-
-      // ① 抖音 App，直接进这个视频
-      if (await _tryLaunch('$_douyinScheme$id')) {
-        return const LaunchOutcome.success();
-      }
-
-      // ② 抖音视频网页（手机装了抖音时，系统通常会用抖音打开）
-      if (await _tryLaunch('https://www.douyin.com/video/$id')) {
-        return const LaunchOutcome.fallback('已为你打开视频页面');
-      }
+    // ① 对应 App 的 scheme，直接进这个视频
+    final appUrl = VideoPlatforms.appLink(platform, id);
+    if (appUrl != null && await _tryLaunch(appUrl)) {
+      return const LaunchOutcome.success();
     }
 
-    // ③ 原始分享链接，交给浏览器/系统处理
-    final raw = DouyinParser.extractUrl(recipe.rawLink) ?? recipe.rawLink.trim();
-    if (raw.isNotEmpty) {
-      final url = raw.startsWith('http') ? raw : 'https://$raw';
+    // ② 平台网页版（装了对应 App 时，系统一般也会用 App 打开）
+    final webUrl = VideoPlatforms.webLink(platform, id);
+    if (webUrl != null && await _tryLaunch(webUrl)) {
+      return LaunchOutcome.fallback('已为你打开${VideoPlatforms.label(platform)}页面');
+    }
+
+    // ③ 短链解析后的最终地址，再不行用原始链接，交给浏览器/系统处理
+    final candidates = <String?>[video.resolvedUrl, video.rawLink];
+    for (final raw in candidates) {
+      final url = _normalizeUrl(raw);
+      if (url == null) continue;
       if (await _tryLaunch(url)) {
         return const LaunchOutcome.fallback('已用浏览器打开，如果没跳到视频，可以在浏览器里继续打开');
       }
     }
 
-    return const LaunchOutcome.failure('手机里没有能打开这个链接的应用（可能没装抖音，也没有浏览器）');
+    return const LaunchOutcome.failure('手机里没有能打开这个链接的应用（可能没装对应 App，也没有浏览器）');
+  }
+
+  static String? _normalizeUrl(String? raw) {
+    if (raw == null) return null;
+    final url = VideoPlatforms.extractUrl(raw) ?? raw.trim();
+    if (url.isEmpty) return null;
+    return url.startsWith('http') ? url : 'https://$url';
   }
 
   static Future<bool> _tryLaunch(String url) async {

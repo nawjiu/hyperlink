@@ -1,16 +1,17 @@
 import 'dart:convert';
 
-import '../models/recipe.dart';
+import '../models/video_item.dart';
+import 'video_platforms.dart';
 
 /// 备份文件解析结果
-class BackupParseResult {
-  const BackupParseResult({
-    required this.items,
+class BackupData {
+  const BackupData({
+    required this.drafts,
     required this.invalidCount,
     this.error,
   });
 
-  final List<Recipe> items;
+  final List<VideoDraft> drafts;
 
   /// 文件里格式不对、被忽略的条目数
   final int invalidCount;
@@ -19,130 +20,222 @@ class BackupParseResult {
   final String? error;
 
   bool get ok => error == null;
+  int get videoCount => drafts.length;
+
+  int get categoryCount =>
+      drafts.map((d) => d.categoryName.trim().toLowerCase()).toSet().length;
 }
 
 /// 备份文件的编码 / 解码。
 ///
-/// 文件格式（.json）：
+/// 当前格式（format 2，.json）：
 /// {
-///   "app": "caipuben",
-///   "format": 1,
-///   "exportedAt": "2026-12-22T11:00:00.000Z",
-///   "count": 2,
-///   "recipes": [
-///     {"name": "番茄炒蛋", "videoId": "7123...", "rawLink": "https://v.douyin.com/xxx/", "createdAt": 1766400000000}
+///   "app": "piandan",
+///   "format": 2,
+///   "exportedAt": "2026-12-22T12:00:00.000Z",
+///   "categoryCount": 2,
+///   "count": 3,
+///   "categories": [
+///     {
+///       "name": "做菜",
+///       "videos": [
+///         {"title": "番茄炒蛋", "note": "先炒蛋再炒番茄", "platform": "douyin",
+///          "videoId": "7123...", "rawLink": "https://v.douyin.com/xxx/", "resolvedUrl": null, "createdAt": 1766400000000}
+///       ]
+///     }
 ///   ]
 /// }
+///
+/// 同时兼容旧版「菜谱本」的备份（顶层是 recipes 数组的 name/rawLink/videoId）以及「纯视频对象数组」的简化格式。
 class BackupService {
   BackupService._();
 
-  static const int formatVersion = 1;
+  static const int formatVersion = 2;
+  static const String defaultCategory = '导入的收藏';
+  static const String legacyCategory = '旧版备份';
 
-  static String encode(List<Recipe> recipes) {
+  static String encode(Map<String, List<VideoItem>> groupedByCategory) {
+    final categories = <Map<String, Object?>>[];
+    var total = 0;
+
+    groupedByCategory.forEach((name, videos) {
+      total += videos.length;
+      categories.add(<String, Object?>{
+        'name': name,
+        'videos': videos
+            .map(
+              (v) => <String, Object?>{
+                'title': v.title,
+                'note': v.note,
+                'platform': v.platform,
+                'videoId': v.videoId,
+                'rawLink': v.rawLink,
+                'resolvedUrl': v.resolvedUrl,
+                'createdAt': v.createdAt,
+              },
+            )
+            .toList(),
+      });
+    });
+
     final payload = <String, Object?>{
-      'app': 'caipuben',
+      'app': 'piandan',
       'format': formatVersion,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
-      'count': recipes.length,
-      'recipes': recipes
-          .map(
-            (r) => <String, Object?>{
-              'name': r.name,
-              'videoId': r.videoId,
-              'rawLink': r.rawLink,
-              'createdAt': r.createdAt,
-            },
-          )
-          .toList(),
+      'categoryCount': categories.length,
+      'count': total,
+      'categories': categories,
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// 宽松解析：既认菜谱本导出的完整格式，也认「只有对象数组」的简化格式，
-  /// 方便别人手工做一份清单或者用别的工具拼出来。
-  static BackupParseResult decode(String text) {
+  static BackupData decode(String text) {
     var source = text.trim();
-    if (source.startsWith('\uFEFF')) {
-      source = source.substring(1).trim();
-    }
+    if (source.startsWith('\uFEFF')) source = source.substring(1).trim();
     if (source.isEmpty) {
-      return const BackupParseResult(items: [], invalidCount: 0, error: '文件是空的');
+      return const BackupData(drafts: [], invalidCount: 0, error: '文件是空的');
     }
 
     Object? data;
     try {
       data = jsonDecode(source);
     } catch (_) {
-      return const BackupParseResult(
-        items: [],
+      return const BackupData(
+        drafts: [],
         invalidCount: 0,
-        error: '这个文件不是菜谱本的备份文件（内容解析失败）',
+        error: '这个文件不是片单的备份文件（内容解析失败）',
       );
     }
 
-    Object? list;
-    if (data is Map) {
-      list = data['recipes'];
-    } else if (data is List) {
-      list = data;
-    }
-    if (list is! List) {
-      return const BackupParseResult(
-        items: [],
-        invalidCount: 0,
-        error: '这个文件里没有菜谱列表，请选择菜谱本导出的 .json 备份文件',
-      );
-    }
-
-    final items = <Recipe>[];
+    final drafts = <VideoDraft>[];
     var invalid = 0;
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    for (final raw in list) {
-      if (raw is! Map) {
-        invalid++;
-        continue;
+    if (data is Map && data['categories'] is List) {
+      // 新版格式：分类分组
+      for (final catRaw in data['categories'] as List) {
+        var categoryName = defaultCategory;
+        List<Object?> videos = const <Object?>[];
+        if (catRaw is Map) {
+          final n = catRaw['name'];
+          if (n is String && n.trim().isNotEmpty) categoryName = n.trim();
+          if (catRaw['videos'] is List) videos = catRaw['videos'] as List;
+        } else if (catRaw is List) {
+          videos = catRaw;
+        } else {
+          invalid++;
+          continue;
+        }
+        for (final v in videos) {
+          final draft = _parseVideo(v, categoryName, now);
+          if (draft == null) {
+            invalid++;
+          } else {
+            drafts.add(draft);
+          }
+        }
       }
-      final nameRaw = raw['name'];
-      final linkRaw = raw['rawLink'] ?? raw['link'] ?? raw['url'];
-      final name = nameRaw is String ? nameRaw.trim() : '';
-      final rawLink = linkRaw is String ? linkRaw.trim() : '';
-      if (name.isEmpty || rawLink.isEmpty) {
-        invalid++;
-        continue;
+    } else if (data is Map && data['recipes'] is List) {
+      // 旧版菜谱本备份
+      for (final r in data['recipes'] as List) {
+        if (r is! Map) {
+          invalid++;
+          continue;
+        }
+        final map = Map<String, Object?>.from(r);
+        map['title'] ??= map['name'];
+        map['note'] ??= '';
+        if (map['platform'] == null) {
+          final link = (map['rawLink'] ?? '').toString();
+          map['platform'] = link.contains('douyin') ? VideoPlatforms.douyin : VideoPlatforms.generic;
+        }
+        final draft = _parseVideo(map, legacyCategory, now);
+        if (draft == null) {
+          invalid++;
+        } else {
+          drafts.add(draft);
+        }
       }
-
-      final videoIdRaw = raw['videoId'] ?? raw['video_id'];
-      final videoId = videoIdRaw is String && videoIdRaw.trim().isNotEmpty ? videoIdRaw.trim() : null;
-
-      final createdAtRaw = raw['createdAt'] ?? raw['created_at'];
-      var createdAt = now;
-      if (createdAtRaw is int && createdAtRaw > 0) {
-        createdAt = createdAtRaw;
-      } else if (createdAtRaw is String) {
-        final parsed = DateTime.tryParse(createdAtRaw);
-        if (parsed != null) createdAt = parsed.millisecondsSinceEpoch;
+    } else if (data is List) {
+      // 纯视频数组的简化格式
+      for (final r in data) {
+        if (r is! Map) {
+          invalid++;
+          continue;
+        }
+        final cat = r['category'];
+        final categoryName = cat is String && cat.trim().isNotEmpty ? cat.trim() : defaultCategory;
+        final draft = _parseVideo(r, categoryName, now);
+        if (draft == null) {
+          invalid++;
+        } else {
+          drafts.add(draft);
+        }
       }
-
-      items.add(
-        Recipe(
-          name: name.length > 60 ? name.substring(0, 60) : name,
-          videoId: videoId,
-          rawLink: rawLink,
-          createdAt: createdAt,
-          updatedAt: now,
-        ),
+    } else {
+      return const BackupData(
+        drafts: [],
+        invalidCount: 0,
+        error: '这个文件里没有视频列表，请选择片单导出的 .json 备份文件',
       );
     }
 
-    if (items.isEmpty) {
-      return BackupParseResult(
-        items: const [],
+    if (drafts.isEmpty) {
+      return BackupData(
+        drafts: const [],
         invalidCount: invalid,
-        error: invalid > 0 ? '文件里没有一条格式正确的菜谱（需要包含菜名和链接）' : '文件里没有菜谱',
+        error: invalid > 0 ? '文件里没有一条格式正确的视频（至少要有标题和链接）' : '文件里没有视频',
       );
     }
 
-    return BackupParseResult(items: items, invalidCount: invalid);
+    return BackupData(drafts: drafts, invalidCount: invalid);
+  }
+
+  static VideoDraft? _parseVideo(Object? raw, String categoryName, int now) {
+    if (raw is! Map) return null;
+
+    final titleRaw = raw['title'] ?? raw['name'];
+    final linkRaw = raw['rawLink'] ?? raw['link'] ?? raw['url'];
+    final title = titleRaw is String ? titleRaw.trim() : '';
+    final rawLink = linkRaw is String ? linkRaw.trim() : '';
+    if (title.isEmpty || rawLink.isEmpty) return null;
+
+    final noteRaw = raw['note'];
+    final note = noteRaw is String ? noteRaw.trim() : '';
+
+    final platformRaw = raw['platform'];
+    var platform = platformRaw is String && VideoPlatforms.isKnown(platformRaw)
+        ? platformRaw
+        : VideoPlatforms.generic;
+    if (platform == VideoPlatforms.generic && rawLink.toLowerCase().startsWith('http')) {
+      final detected = VideoPlatforms.platformOfUrl(rawLink);
+      if (detected != VideoPlatforms.generic) platform = detected;
+    }
+
+    final videoIdRaw = raw['videoId'] ?? raw['video_id'];
+    final videoId = videoIdRaw is String && videoIdRaw.trim().isNotEmpty ? videoIdRaw.trim() : null;
+
+    final resolvedRaw = raw['resolvedUrl'] ?? raw['resolved_url'];
+    final resolvedUrl = resolvedRaw is String && resolvedRaw.trim().isNotEmpty ? resolvedRaw.trim() : null;
+
+    final createdRaw = raw['createdAt'] ?? raw['created_at'];
+    var createdAt = now;
+    if (createdRaw is int && createdRaw > 0) {
+      createdAt = createdRaw;
+    } else if (createdRaw is String) {
+      final parsed = DateTime.tryParse(createdRaw);
+      if (parsed != null) createdAt = parsed.millisecondsSinceEpoch;
+    }
+
+    return VideoDraft(
+      categoryName: categoryName,
+      title: title.length > 80 ? title.substring(0, 80) : title,
+      note: note.length > 1000 ? note.substring(0, 1000) : note,
+      platform: platform,
+      videoId: videoId,
+      rawLink: rawLink,
+      resolvedUrl: resolvedUrl,
+      createdAt: createdAt,
+    );
   }
 }

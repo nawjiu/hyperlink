@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import 'pages/home_page.dart';
-import 'providers/recipe_provider.dart';
+import 'app_style.dart';
+import 'pages/categories_page.dart';
+import 'providers/collection_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,54 +15,48 @@ Future<void> main() async {
     ),
   );
 
-  final provider = RecipeProvider();
+  final provider = CollectionProvider();
   provider.init();
 
   runApp(
-    ChangeNotifierProvider<RecipeProvider>.value(
+    ChangeNotifierProvider<CollectionProvider>.value(
       value: provider,
-      child: const RecipeApp(),
+      child: const PiandanApp(),
     ),
   );
 }
 
-class RecipeApp extends StatelessWidget {
-  const RecipeApp({super.key});
+class PiandanApp extends StatelessWidget {
+  const PiandanApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFFFF5A3C);
-    const bg = Color(0xFFFFF8F4);
-    const ink = Color(0xFF2B2320);
-
-    final colorScheme = ColorScheme.fromSeed(seedColor: seed);
-
     return MaterialApp(
-      title: '菜谱本',
+      title: '片单',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: colorScheme,
-        scaffoldBackgroundColor: bg,
+        colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
+        scaffoldBackgroundColor: AppColors.bg,
         appBarTheme: const AppBarTheme(
-          backgroundColor: bg,
+          backgroundColor: AppColors.bg,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           centerTitle: true,
           titleTextStyle: TextStyle(
             fontSize: 19,
             fontWeight: FontWeight.w600,
-            color: ink,
+            color: AppColors.ink,
           ),
         ),
         snackBarTheme: SnackBarThemeData(
           behavior: SnackBarBehavior.floating,
-          backgroundColor: ink,
+          backgroundColor: AppColors.ink,
           contentTextStyle: const TextStyle(color: Colors.white, fontSize: 14),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
-      home: const HomePage(),
+      home: const CategoriesPage(),
     );
   }
 }

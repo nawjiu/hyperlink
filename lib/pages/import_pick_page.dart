@@ -1,17 +1,20 @@
 import 'package:flutter/material.dart';
 
-import '../models/recipe.dart';
-import '../widgets/recipe_card.dart';
+import '../app_style.dart';
+import '../models/video_item.dart';
+import '../widgets/video_card.dart';
 
-/// 「部分导入」的勾选列表：手机里已经有的（同名同链接）会灰掉并标注，不能重复导入。
+/// 「部分导入」的勾选列表。
+/// 传入的 drafts 已经按"目标分类"改写过 categoryName；existingKeys 是手机里现有视频的 dedupeKey。
+/// 目标分类里已经有的（同标题同链接）会灰掉并标注，不能重复导入。
 class ImportPickPage extends StatefulWidget {
   const ImportPickPage({
     super.key,
-    required this.items,
+    required this.drafts,
     required this.existingKeys,
   });
 
-  final List<Recipe> items;
+  final List<VideoDraft> drafts;
   final Set<String> existingKeys;
 
   @override
@@ -21,9 +24,9 @@ class ImportPickPage extends StatefulWidget {
 class _ImportPickPageState extends State<ImportPickPage> {
   final Set<int> _selected = <int>{};
 
-  bool _isExisting(Recipe recipe) => widget.existingKeys.contains(recipe.dedupeKey);
+  bool _isExisting(VideoDraft draft) => widget.existingKeys.contains(draft.dedupeKey);
 
-  int get _selectableCount => widget.items.where((r) => !_isExisting(r)).length;
+  int get _selectableCount => widget.drafts.where((d) => !_isExisting(d)).length;
 
   bool get _allSelected => _selectableCount > 0 && _selected.length == _selectableCount;
 
@@ -32,26 +35,26 @@ class _ImportPickPageState extends State<ImportPickPage> {
     setState(() {
       _selected.clear();
       if (!wasAllSelected) {
-        for (var i = 0; i < widget.items.length; i++) {
-          if (!_isExisting(widget.items[i])) _selected.add(i);
+        for (var i = 0; i < widget.drafts.length; i++) {
+          if (!_isExisting(widget.drafts[i])) _selected.add(i);
         }
       }
     });
   }
 
   void _confirm() {
-    final picked = _selected.map((i) => widget.items[i]).toList();
+    final picked = _selected.map((i) => widget.drafts[i]).toList();
     Navigator.of(context).pop(picked);
   }
 
   @override
   Widget build(BuildContext context) {
-    final items = widget.items;
-    final existingCount = items.length - _selectableCount;
+    final drafts = widget.drafts;
+    final existingCount = drafts.length - _selectableCount;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('勾选要导入的菜谱'),
+        title: const Text('勾选要导入的视频'),
         actions: [
           TextButton(
             onPressed: _selectableCount == 0 ? null : _toggleAll,
@@ -70,20 +73,20 @@ class _ImportPickPageState extends State<ImportPickPage> {
               alignment: Alignment.centerLeft,
               child: Text(
                 existingCount > 0
-                    ? '共 ${items.length} 条，可导入 $_selectableCount 条（另 $existingCount 条手机里已有，自动跳过）'
-                    : '共 ${items.length} 条，全部可以导入',
-                style: const TextStyle(fontSize: 13, color: Color(0xFF9A8C85)),
+                    ? '共 ${drafts.length} 个，可导入 $_selectableCount 个（另 $existingCount 个目标分类里已有，自动跳过）'
+                    : '共 ${drafts.length} 个，全部可以导入（已按标题 + 链接去重）',
+                style: const TextStyle(fontSize: 13, height: 1.45, color: AppColors.sub),
               ),
             ),
           ),
           Expanded(
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              itemCount: items.length,
+              itemCount: drafts.length,
               separatorBuilder: (_, __) => const SizedBox(height: 6),
               itemBuilder: (context, index) {
-                final recipe = items[index];
-                final exists = _isExisting(recipe);
+                final draft = drafts[index];
+                final exists = _isExisting(draft);
                 final checked = _selected.contains(index);
 
                 return Container(
@@ -91,7 +94,7 @@ class _ImportPickPageState extends State<ImportPickPage> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: checked ? const Color(0xFFFFB4A3) : const Color(0xFFF3E3DB),
+                      color: checked ? const Color(0xFFC9C5FB) : AppColors.cardBorder,
                     ),
                   ),
                   child: CheckboxListTile(
@@ -107,37 +110,48 @@ class _ImportPickPageState extends State<ImportPickPage> {
                               }
                             });
                           },
-                    activeColor: const Color(0xFFFF5A3C),
+                    activeColor: AppColors.primary,
                     controlAffinity: ListTileControlAffinity.leading,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     title: Text(
-                      recipe.name,
+                      draft.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
-                        color: exists ? const Color(0xFFB5A8A1) : const Color(0xFF2B2320),
+                        color: exists ? AppColors.hint : AppColors.ink,
                       ),
                     ),
-                    subtitle: Row(
-                      children: [
-                        Text(
-                          '添加于 ${RecipeCard.formatDate(recipe.createdTime)}',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF9A8C85)),
-                        ),
-                        if (exists) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1ECE9),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text('手机里已有', style: TextStyle(fontSize: 11, color: Color(0xFF9A8C85))),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _Tag(
+                            text: draft.categoryName,
+                            color: exists ? AppColors.hint : AppColors.primary,
+                            background: exists ? AppColors.thumb : AppColors.primarySoft,
                           ),
+                          _Tag(
+                            text: draft.platformLabel,
+                            color: AppColors.sub,
+                            background: AppColors.thumb,
+                          ),
+                          Text(
+                            VideoCard.formatDate(draft.createdTime),
+                            style: const TextStyle(fontSize: 12, color: AppColors.sub),
+                          ),
+                          if (exists)
+                            const _Tag(
+                              text: '已存在',
+                              color: AppColors.sub,
+                              background: Color(0xFFEDEBF5),
+                            ),
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 );
@@ -149,7 +163,7 @@ class _ImportPickPageState extends State<ImportPickPage> {
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: Colors.white,
-          border: Border(top: BorderSide(color: Color(0xFFF3E3DB))),
+          border: Border(top: BorderSide(color: AppColors.cardBorder)),
         ),
         child: SafeArea(
           top: false,
@@ -160,18 +174,40 @@ class _ImportPickPageState extends State<ImportPickPage> {
               child: FilledButton(
                 onPressed: _selected.isEmpty ? null : _confirm,
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF5A3C),
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFFF6D9D0),
+                  disabledBackgroundColor: const Color(0xFFD9D7FB),
                   disabledForegroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
-                child: Text(_selected.isEmpty ? '请先勾选要导入的菜谱' : '导入选中的 ${_selected.length} 条'),
+                child: Text(
+                  _selected.isEmpty ? '请先勾选要导入的视频' : '导入选中的 ${_selected.length} 个视频',
+                ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag({required this.text, required this.color, required this.background});
+
+  final String text;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(5)),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color, height: 1.3),
       ),
     );
   }

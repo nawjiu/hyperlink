@@ -1,17 +1,27 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-import '../models/recipe.dart';
+import '../models/category.dart';
+import '../models/video_item.dart';
 
-/// 本地 SQLite 封装。表结构简单，只有一张 recipes 表，数据只存在本机。
+/// 本地 SQLite 封装：categories（分类）+ videos（收藏的视频）两张表，数据只存在本机。
 class DatabaseHelper {
   DatabaseHelper._();
 
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  static const String _dbName = 'recipe_book.db';
+  static const String _dbName = 'piandan.db';
   static const int _dbVersion = 1;
-  static const String _table = 'recipes';
+  static const String _catTable = 'categories';
+  static const String _videoTable = 'videos';
+
+  /// 查视频时统一联表带上分类名
+  static const String _videoSelect = '''
+    SELECT v.id, v.category_id, c.name AS category_name, v.title, v.note, v.platform,
+           v.video_id, v.raw_link, v.resolved_url, v.created_at, v.updated_at
+    FROM videos v
+    JOIN categories c ON c.id = v.category_id
+  ''';
 
   Database? _db;
 
@@ -23,97 +33,115 @@ class DatabaseHelper {
 
   Future<Database> _open() async {
     final dir = await getDatabasesPath();
-    final path = p.join(dir, _dbName);
     return openDatabase(
-      path,
+      p.join(dir, _dbName),
       version: _dbVersion,
       onCreate: (db, version) async {
         await db.execute('''
-          CREATE TABLE $_table (
+          CREATE TABLE $_catTable (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_videoTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT 'generic',
             video_id TEXT,
             raw_link TEXT NOT NULL,
+            resolved_url TEXT,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
           )
         ''');
-        await db.execute('CREATE INDEX idx_recipes_name ON $_table(name)');
+        await db.execute('CREATE INDEX idx_videos_category ON $_videoTable(category_id)');
+        await db.execute('CREATE INDEX idx_videos_title ON $_videoTable(title)');
       },
     );
   }
 
-  /// 按菜名模糊搜索；keyword 为空时返回全部，最近添加的排最前
-  Future<List<Recipe>> queryRecipes({String keyword = ''}) async {
+  // ------------------------------------------------------------ 分类
+
+  /// 全部分类（带各自视频数量），按创建顺序排
+  Future<List<Category>> queryCategories() async {
     final db = await database;
-    final kw = keyword.trim();
-    List<Map<String, Object?>> rows;
-    if (kw.isEmpty) {
-      rows = await db.query(_table, orderBy: 'created_at DESC, id DESC');
-    } else {
-      // 用户输入的 % 和 _ 当作普通字符处理，不当通配符
-      final escaped = kw.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
-      rows = await db.query(
-        _table,
-        where: r"name LIKE ? ESCAPE '\'",
-        whereArgs: ['%$escaped%'],
-        orderBy: 'created_at DESC, id DESC',
-      );
+    final rows = await db.rawQuery('''
+      SELECT c.id, c.name, c.created_at,
+             (SELECT COUNT(*) FROM $_videoTable v WHERE v.category_id = c.id) AS video_count
+      FROM $_catTable c
+      ORDER BY c.created_at ASC, c.id ASC
+    ''');
+    return rows.map(Category.fromMap).toList();
+  }
+
+  Future<int> insertCategory(String name, {int? createdAt}) async {
+    final db = await database;
+    return db.insert(_catTable, <String, Object?>{
+      'name': name,
+      'created_at': createdAt ?? DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  Future<int> updateCategoryName(int id, String name) async {
+    final db = await database;
+    return db.update(_catTable, {'name': name}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// 删除分类，同时删掉分类下的全部视频
+  Future<void> deleteCategory(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(_videoTable, where: 'category_id = ?', whereArgs: [id]);
+      await txn.delete(_catTable, where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  // ------------------------------------------------------------ 视频
+
+  /// 查视频：categoryId 为空表示全部分类；keyword 同时匹配标题和备注
+  Future<List<VideoItem>> queryVideos({int? categoryId, String keyword = ''}) async {
+    final db = await database;
+    final where = <String>[];
+    final args = <Object?>[];
+
+    if (categoryId != null) {
+      where.add('v.category_id = ?');
+      args.add(categoryId);
     }
-    return rows.map(Recipe.fromMap).toList();
+    final kw = keyword.trim();
+    if (kw.isNotEmpty) {
+      final escaped = _escapeLike(kw);
+      where.add(r"(v.title LIKE ? ESCAPE '\' OR v.note LIKE ? ESCAPE '\')");
+      args.add('%$escaped%');
+      args.add('%$escaped%');
+    }
+
+    final sql = '$_videoSelect ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} '
+        'ORDER BY v.created_at DESC, v.id DESC';
+    final rows = await db.rawQuery(sql, args);
+    return rows.map(VideoItem.fromMap).toList();
   }
 
-  Future<int> countRecipes() async {
+  Future<int> insertVideo(VideoItem video) async {
     final db = await database;
-    final value = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM $_table'),
-    );
-    return value ?? 0;
+    return db.insert(_videoTable, video.toMap());
   }
 
-  Future<int> insertRecipe(Recipe recipe) async {
+  Future<int> updateVideo(VideoItem video) async {
     final db = await database;
-    return db.insert(_table, recipe.toMap());
+    return db.update(_videoTable, video.toMap(), where: 'id = ?', whereArgs: [video.id]);
   }
 
-  /// 批量插入（导入用），放在一个事务里，要么全成功要么全不写
-  Future<void> insertMany(List<Recipe> recipes) async {
-    if (recipes.isEmpty) return;
+  Future<int> deleteVideo(int id) async {
     final db = await database;
-    await db.transaction((txn) async {
-      final batch = txn.batch();
-      for (final recipe in recipes) {
-        batch.insert(_table, recipe.toMap());
-      }
-      await batch.commit(noResult: true);
-    });
+    return db.delete(_videoTable, where: 'id = ?', whereArgs: [id]);
   }
 
-  /// 清空后整表换成新的（完整覆盖导入用）
-  Future<void> replaceAll(List<Recipe> recipes) async {
-    final db = await database;
-    await db.transaction((txn) async {
-      await txn.delete(_table);
-      final batch = txn.batch();
-      for (final recipe in recipes) {
-        batch.insert(_table, recipe.toMap());
-      }
-      await batch.commit(noResult: true);
-    });
-  }
-
-  Future<int> updateRecipe(Recipe recipe) async {
-    final db = await database;
-    return db.update(
-      _table,
-      recipe.toMap(),
-      where: 'id = ?',
-      whereArgs: [recipe.id],
-    );
-  }
-
-  Future<int> deleteRecipe(int id) async {
-    final db = await database;
-    return db.delete(_table, where: 'id = ?', whereArgs: [id]);
+  static String _escapeLike(String keyword) {
+    return keyword.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
   }
 }
