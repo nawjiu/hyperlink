@@ -74,6 +74,7 @@ class VideoPlatforms {
   static const String youtube = 'youtube';
   static const String zhihu = 'zhihu';
   static const String weibo = 'weibo';
+  static const String smzdm = 'smzdm';
   static const String generic = 'generic';
 
   static const List<String> all = <String>[
@@ -85,6 +86,7 @@ class VideoPlatforms {
     youtube,
     zhihu,
     weibo,
+    smzdm,
     generic,
   ];
 
@@ -97,6 +99,7 @@ class VideoPlatforms {
     youtube: 'YouTube',
     zhihu: '知乎',
     weibo: '微博',
+    smzdm: '什么值得买',
     generic: '网页',
   };
 
@@ -105,6 +108,7 @@ class VideoPlatforms {
   /// 卡片上按钮的文字
   static String actionLabel(String platform) {
     if (platform == generic || !_labels.containsKey(platform)) return '打开链接';
+    if (platform == smzdm) return '去值得买看';
     return '去${label(platform)}看';
   }
 
@@ -145,6 +149,12 @@ class VideoPlatforms {
         if (parts[0] == 'answer') add('zhihu://answers/${parts[1]}');
         if (parts[0] == 'article') add('zhihu://articles/${parts[1]}');
       }
+    } else if (platform == smzdm) {
+      // 好价 / 发现详情页：App 分享粘贴板里给出的就是 detail_haojia?id=xxx；官方开放接口示例是 youhui/{id}，两个都试
+      if (id.isNotEmpty) {
+        add('smzdm://detail_haojia?id=$id');
+        add('smzdm://youhui/$id');
+      }
     }
     return links;
   }
@@ -158,6 +168,7 @@ class VideoPlatforms {
     if (platform == youtube) return const <String>['com.google.android.youtube'];
     if (platform == zhihu) return const <String>['com.zhihu.android'];
     if (platform == weibo) return const <String>['com.sina.weibo'];
+    if (platform == smzdm) return const <String>['com.smzdm.client.android'];
     if (platform == wechat) return const <String>['com.tencent.mm'];
     return const <String>[];
   }
@@ -176,6 +187,7 @@ class VideoPlatforms {
     if (platform == kuaishou) return 'https://www.kuaishou.com/short-video/$videoId';
     if (platform == xiaohongshu) return 'https://www.xiaohongshu.com/explore/$videoId';
     if (platform == youtube) return 'https://www.youtube.com/watch?v=$videoId';
+    if (platform == smzdm) return 'https://www.smzdm.com/p/$videoId/';
     return null;
   }
 
@@ -191,7 +203,7 @@ class VideoPlatforms {
 
   /// 不带协议头的常见链接
   static final RegExp _bareReg = RegExp(
-    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
+    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com|www\.smzdm\.com|m\.smzdm\.com|post\.smzdm\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
   );
 
   static final RegExp _bvReg = RegExp(r'BV[0-9A-Za-z]{10}');
@@ -247,6 +259,7 @@ class VideoPlatforms {
     if (h.endsWith('channels.weixin.qq.com') || h.endsWith('finder.video.qq.com')) return wechat;
     if (h.endsWith('zhihu.com')) return zhihu;
     if (h.endsWith('weibo.com') || h.endsWith('weibo.cn')) return weibo;
+    if (h.endsWith('smzdm.com')) return smzdm;
     return generic;
   }
 
@@ -272,6 +285,11 @@ class VideoPlatforms {
     }
     if (platform == youtube) {
       final m = _youtuBeReg.firstMatch(text) ?? _youtuQueryReg.firstMatch(text) ?? _youtuPathReg.firstMatch(text);
+      return m?.group(1);
+    }
+    if (platform == smzdm) {
+      // 好价 / 发现详情页 /p/{数字id}；post.smzdm.com/p/xxxx 这类好文是字母数字 id，不硬套 scheme，走兜底
+      final m = RegExp(r'/p/(\d{5,})').firstMatch(text);
       return m?.group(1);
     }
     if (platform == zhihu) {

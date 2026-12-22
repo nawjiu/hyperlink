@@ -55,6 +55,7 @@
 | YouTube | 11 位视频 id | `vnd.youtube://{id}` | `youtube.com/watch?v={id}` |
 | 知乎 | `question:xx` / `answer:xx` / `article:xx` | `zhihu://questions|answers|articles/{id}` | 原链接交给系统（知乎 App Links） |
 | 微博 | — | — | 原链接交给系统（微博 App Links） |
+| 什么值得买 | `/p/{数字id}` | `smzdm://detail_haojia?id={id}` → `smzdm://youhui/{id}` | `smzdm.com/p/{id}/`（点名包名 `com.smzdm.client.android`） |
 | 其他网页 | — | — | 原链接交给系统，没有对应 App 时用浏览器 |
 
 > 各 App 的 scheme 可能随版本调整：深链打不开时会自动退到下一级，不会卡住。

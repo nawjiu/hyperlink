@@ -41,6 +41,10 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="smzdm" android:host="*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https" android:host="*"/>
         </intent>
         <intent>
