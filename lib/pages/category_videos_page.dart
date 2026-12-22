@@ -114,9 +114,9 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('删除这条视频？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
+        title: const Text('删除这条链接？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
         content: Text(
-          '删除后「${video.title}」这条记录就找不回了，原平台上的视频不受影响。',
+          '删除后「${video.title}」这条记录就找不回了，原平台上的内容不受影响。',
           style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
@@ -163,7 +163,7 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
               ),
               ActionTile(
                 icon: Icons.edit_rounded,
-                title: '编辑视频',
+                title: '编辑链接',
                 onTap: () {
                   Navigator.pop(sheetContext);
                   _openEdit(video);
@@ -309,7 +309,7 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink),
         ),
         content: Text(
-          count > 0 ? '分类里的 $count 个视频也会一起删掉，删除后找不回来。' : '这个分类里没有视频，删掉不影响任何收藏。',
+          count > 0 ? '分类里的 $count 条链接也会一起删掉，删除后找不回来。' : '这个分类里没有链接，删掉不影响任何收藏。',
           style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
@@ -449,7 +449,7 @@ class _CategoryVideosPageState extends State<CategoryVideosPage> {
               foregroundColor: Colors.white,
               elevation: 2,
               icon: const Icon(Icons.add_rounded),
-              label: const Text('添加视频', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              label: const Text('添加链接', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             )
           : null,
     );
@@ -479,7 +479,7 @@ class _EmptyCategoryView extends StatelessWidget {
         const SizedBox(height: 20),
         Center(
           child: Text(
-            '「$categoryName」里还没有视频',
+            '「$categoryName」里还没有链接',
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink),
           ),
@@ -489,11 +489,11 @@ class _EmptyCategoryView extends StatelessWidget {
           child: Text('在任意 App 里点分享 → 复制链接，回来粘贴就行', style: TextStyle(fontSize: 14, color: AppColors.sub)),
         ),
         const SizedBox(height: 24),
-        const _StepRow(index: '1', text: '抖音、B 站、快手、小红书、视频号、YouTube 的分享文字都认，直接贴网址也行'),
+        const _StepRow(index: '1', text: '抖音、B站、小红书、知乎、微博、快手、YouTube 的分享文字都认，任何网页、帖子地址也能贴'),
         const SizedBox(height: 12),
-        const _StepRow(index: '2', text: '填一个自己记得住的标题，备注选填（食材、步骤、想看的原因…）'),
+        const _StepRow(index: '2', text: '填一个自己记得住的标题，备注选填（关键步骤、为什么收藏…）'),
         const SizedBox(height: 12),
-        const _StepRow(index: '3', text: '以后点卡片看备注，点「去 xx 看」直接跳到原视频'),
+        const _StepRow(index: '3', text: '以后点卡片看备注，点「去 xx 看」直接跳到对应 App 里的原内容'),
         const SizedBox(height: 28),
         Center(
           child: FilledButton.icon(
@@ -505,7 +505,7 @@ class _EmptyCategoryView extends StatelessWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
             icon: const Icon(Icons.add_rounded),
-            label: const Text('添加第一个视频', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            label: const Text('添加第一个链接', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
           ),
         ),
       ],
@@ -529,7 +529,7 @@ class _NoResultView extends StatelessWidget {
         const SizedBox(height: 16),
         Center(
           child: Text(
-            '没找到「$keyword」相关的视频',
+            '没找到「$keyword」相关的链接',
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink),
           ),

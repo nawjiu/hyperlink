@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 
 /// 链接解析结果
@@ -5,6 +7,7 @@ class ParsedVideoLink {
   const ParsedVideoLink({
     required this.platform,
     this.videoId,
+    this.appId,
     this.resolvedUrl,
     this.rawUrl,
   });
@@ -12,8 +15,11 @@ class ParsedVideoLink {
   /// 平台标识，见 [VideoPlatforms]
   final String platform;
 
-  /// 平台内视频号（抖音 aweme id、B 站 BV 号、YouTube 11 位 id…），没认出来为空
+  /// 平台内的内容 id（抖音 aweme id、B 站 BV 号、知乎 question:xx / answer:xx / article:xx、YouTube 11 位 id…），没认出来为空
   final String? videoId;
+
+  /// 平台 App 深链要用的辅助 id（目前用于 B 站：把 BV 号换成 av 数字号，`bilibili://video/{aid}` 最稳）
+  final String? appId;
 
   /// 短链跟随跳转后的最终地址
   final String? resolvedUrl;
@@ -28,13 +34,14 @@ class ParsedVideoLink {
   String get actionLabel => VideoPlatforms.actionLabel(platform);
 }
 
-/// 各视频平台的识别规则、跳转地址。
+/// 各平台的识别规则、App 深链、网页地址。
 ///
-/// 通用策略：
+/// 通用策略（目标：尽量直达对应 App，不行才用浏览器）：
 /// 1. 从分享文字里抠出链接，看域名判断平台
-/// 2. 长链接 / 文字里直接带视频号 → 不用联网
+/// 2. 长链接 / 文字里直接带内容 id → 不用联网（B 站额外联网把 BV 换成 av 号）
 /// 3. 短链（v.douyin.com、b23.tv、xhslink.com…）→ 联网跟随重定向再提取
-/// 4. 认不出视频号也没关系：平台已知就用它的网页版，完全未知就当普通网页链接，交给浏览器
+/// 4. 打开时先逐个尝试平台的 App scheme，再发平台网页地址（装了对应 App 且支持 App Links 时系统会直接用 App 打开），
+///    最后才用解析后的最终地址 / 原始链接兜底
 class VideoPlatforms {
   VideoPlatforms._();
 
@@ -44,6 +51,8 @@ class VideoPlatforms {
   static const String xiaohongshu = 'xiaohongshu';
   static const String wechat = 'wechat';
   static const String youtube = 'youtube';
+  static const String zhihu = 'zhihu';
+  static const String weibo = 'weibo';
   static const String generic = 'generic';
 
   static const List<String> all = <String>[
@@ -53,6 +62,8 @@ class VideoPlatforms {
     xiaohongshu,
     wechat,
     youtube,
+    zhihu,
+    weibo,
     generic,
   ];
 
@@ -63,12 +74,14 @@ class VideoPlatforms {
     xiaohongshu: '小红书',
     wechat: '视频号',
     youtube: 'YouTube',
+    zhihu: '知乎',
+    weibo: '微博',
     generic: '网页',
   };
 
   static String label(String platform) => _labels[platform] ?? '网页';
 
-  /// 卡片上"去 xx 看"按钮的文字
+  /// 卡片上按钮的文字
   static String actionLabel(String platform) {
     if (platform == generic || !_labels.containsKey(platform)) return '打开链接';
     return '去${label(platform)}看';
@@ -76,38 +89,54 @@ class VideoPlatforms {
 
   static bool isKnown(String platform) => _labels.containsKey(platform);
 
-  /// 平台 App 的直达 scheme（只对确认可用的平台配置，其余走网页/浏览器）
-  static String? appLink(String platform, String? videoId) {
-    if (videoId == null || videoId.isEmpty) return null;
-    switch (platform) {
-      case douyin:
-        return 'snssdk1128://aweme/detail/$videoId';
-      case bilibili:
-        return 'bilibili://video/$videoId';
-      case youtube:
-        return 'vnd.youtube://$videoId';
-      default:
-        return null;
+  /// 平台 App 的直达 scheme 候选（按成功率排序，可能为空）。装了对的 App 时可直接落到具体内容页。
+  static List<String> appLinks(String platform, String? videoId, {String? appId}) {
+    final links = <String>[];
+    void add(String url) {
+      if (url.isNotEmpty && !links.contains(url)) links.add(url);
     }
+
+    final id = videoId ?? '';
+    if (platform == douyin) {
+      if (id.isNotEmpty) add('snssdk1128://aweme/detail/$id');
+    } else if (platform == bilibili) {
+      // ① av 数字号最稳；② 退而用 BV / av 原串
+      if (appId != null && appId.isNotEmpty) add('bilibili://video/$appId');
+      if (id.startsWith('av')) {
+        add('bilibili://video/${id.substring(2)}');
+      } else if (id.isNotEmpty) {
+        add('bilibili://video/$id');
+      }
+    } else if (platform == kuaishou) {
+      if (id.isNotEmpty) add('kwai://work/$id');
+    } else if (platform == xiaohongshu) {
+      if (id.isNotEmpty) {
+        add('xhsdiscover://item/$id');
+        add('xhsdiscover://noteDetail/$id');
+      }
+    } else if (platform == youtube) {
+      if (id.isNotEmpty) add('vnd.youtube://$id');
+    } else if (platform == zhihu) {
+      // id 形如 question:123 / answer:456 / article:789
+      final parts = id.split(':');
+      if (parts.length == 2 && parts[1].isNotEmpty) {
+        if (parts[0] == 'question') add('zhihu://questions/${parts[1]}');
+        if (parts[0] == 'answer') add('zhihu://answers/${parts[1]}');
+        if (parts[0] == 'article') add('zhihu://articles/${parts[1]}');
+      }
+    }
+    return links;
   }
 
-  /// 平台网页版地址（装了对应 App 时系统通常也会用 App 打开）
+  /// 平台网页版地址（用 ACTION_VIEW 发出，装了对应 App 且系统认可 App Links 时会直接用 App 打开）
   static String? webLink(String platform, String? videoId) {
     if (videoId == null || videoId.isEmpty) return null;
-    switch (platform) {
-      case douyin:
-        return 'https://www.douyin.com/video/$videoId';
-      case bilibili:
-        return 'https://www.bilibili.com/video/$videoId';
-      case kuaishou:
-        return 'https://www.kuaishou.com/short-video/$videoId';
-      case xiaohongshu:
-        return 'https://www.xiaohongshu.com/explore/$videoId';
-      case youtube:
-        return 'https://www.youtube.com/watch?v=$videoId';
-      default:
-        return null;
-    }
+    if (platform == douyin) return 'https://www.douyin.com/video/$videoId';
+    if (platform == bilibili) return 'https://www.bilibili.com/video/$videoId';
+    if (platform == kuaishou) return 'https://www.kuaishou.com/short-video/$videoId';
+    if (platform == xiaohongshu) return 'https://www.xiaohongshu.com/explore/$videoId';
+    if (platform == youtube) return 'https://www.youtube.com/watch?v=$videoId';
+    return null;
   }
 
   // ------------------------------------------------------------------ 正则
@@ -120,9 +149,9 @@ class VideoPlatforms {
     r'https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+',
   );
 
-  /// 不带协议头的常见短链 / 分享链接
+  /// 不带协议头的常见链接
   static final RegExp _bareReg = RegExp(
-    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
+    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
   );
 
   static final RegExp _bvReg = RegExp(r'BV[0-9A-Za-z]{10}');
@@ -134,6 +163,9 @@ class VideoPlatforms {
   static final RegExp _youtuBeReg = RegExp(r'youtu\.be/([A-Za-z0-9_-]{11})');
   static final RegExp _youtuQueryReg = RegExp(r'[?&]v=([A-Za-z0-9_-]{11})');
   static final RegExp _youtuPathReg = RegExp(r'/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})');
+  static final RegExp _zhihuAnswerReg = RegExp(r'/question/(\d+)/answer/(\d+)');
+  static final RegExp _zhihuQuestionReg = RegExp(r'/question/(\d+)');
+  static final RegExp _zhihuArticleReg = RegExp(r'zhuanlan\.zhihu\.com/p/(\d+)');
 
   // ------------------------------------------------------------------ 入口
 
@@ -173,34 +205,45 @@ class VideoPlatforms {
     if (h.endsWith('xiaohongshu.com') || h.endsWith('xhslink.com')) return xiaohongshu;
     if (h.endsWith('youtube.com') || h == 'youtu.be' || h.endsWith('.youtu.be')) return youtube;
     if (h.endsWith('channels.weixin.qq.com') || h.endsWith('finder.video.qq.com')) return wechat;
+    if (h.endsWith('zhihu.com')) return zhihu;
+    if (h.endsWith('weibo.com') || h.endsWith('weibo.cn')) return weibo;
     return generic;
   }
 
-  /// 提取平台视频号；认不出返回 null
+  /// 提取平台内的内容 id；认不出返回 null
   static String? extractVideoId(String platform, String text) {
     if (text.isEmpty) return null;
-    switch (platform) {
-      case douyin:
-        final m = _douyinPathReg.firstMatch(text) ?? _douyinQueryReg.firstMatch(text);
-        return m?.group(1);
-      case bilibili:
-        final bv = _bvReg.firstMatch(text);
-        if (bv != null) return bv.group(0);
-        final av = _biliAvReg.firstMatch(text);
-        if (av != null) return 'av${av.group(1)}';
-        return null;
-      case kuaishou:
-        return _kuaishouReg.firstMatch(text)?.group(1);
-      case xiaohongshu:
-        return _xhsReg.firstMatch(text)?.group(1);
-      case youtube:
-        final m = _youtuBeReg.firstMatch(text) ??
-            _youtuQueryReg.firstMatch(text) ??
-            _youtuPathReg.firstMatch(text);
-        return m?.group(1);
-      default:
-        return null;
+    if (platform == douyin) {
+      final m = _douyinPathReg.firstMatch(text) ?? _douyinQueryReg.firstMatch(text);
+      return m?.group(1);
     }
+    if (platform == bilibili) {
+      final bv = _bvReg.firstMatch(text);
+      if (bv != null) return bv.group(0);
+      final av = _biliAvReg.firstMatch(text);
+      if (av != null) return 'av${av.group(1)}';
+      return null;
+    }
+    if (platform == kuaishou) {
+      return _kuaishouReg.firstMatch(text)?.group(1);
+    }
+    if (platform == xiaohongshu) {
+      return _xhsReg.firstMatch(text)?.group(1);
+    }
+    if (platform == youtube) {
+      final m = _youtuBeReg.firstMatch(text) ?? _youtuQueryReg.firstMatch(text) ?? _youtuPathReg.firstMatch(text);
+      return m?.group(1);
+    }
+    if (platform == zhihu) {
+      final answer = _zhihuAnswerReg.firstMatch(text);
+      if (answer != null) return 'answer:${answer.group(2)}';
+      final article = _zhihuArticleReg.firstMatch(text);
+      if (article != null) return 'article:${article.group(1)}';
+      final question = _zhihuQuestionReg.firstMatch(text);
+      if (question != null) return 'question:${question.group(1)}';
+      return null;
+    }
+    return null;
   }
 
   /// 主解析流程
@@ -215,23 +258,25 @@ class VideoPlatforms {
       final bv = _bvReg.firstMatch(text);
       if (bv != null) {
         final id = bv.group(0)!;
+        final appId = await _resolveAppId(bilibili, id);
         return ParsedVideoLink(
           platform: bilibili,
           videoId: id,
+          appId: appId,
           rawUrl: 'https://www.bilibili.com/video/$id',
         );
       }
       return const ParsedVideoLink(platform: generic);
     }
 
-    final urlPlatform = platformOfUrl(rawUrl);
-    var platform = urlPlatform;
+    final platform = platformOfUrl(rawUrl);
 
-    // 先看分享文字本身（长链接、带 BV 号的文字都能直接认出来）
+    // 先在分享文字本身里找 id（长链接、带 BV 号的文字都能直接认出来）
     var id = extractVideoId(platform, text);
     if (id == null && platform != generic) id = extractVideoId(platform, rawUrl);
     if (id != null) {
-      return ParsedVideoLink(platform: platform, videoId: id, rawUrl: rawUrl);
+      final appId = await _resolveAppId(platform, id);
+      return ParsedVideoLink(platform: platform, videoId: id, appId: appId, rawUrl: rawUrl);
     }
 
     // 短链：联网跟随重定向
@@ -244,14 +289,13 @@ class VideoPlatforms {
       }
       if (resolved != null && resolved.isNotEmpty) {
         final resolvedPlatform = platformOfUrl(resolved);
-        final resolvedId = extractVideoId(
-          resolvedPlatform == generic ? platform : resolvedPlatform,
-          resolved,
-        );
-        if (resolvedPlatform != generic) platform = resolvedPlatform;
+        final effectivePlatform = resolvedPlatform != generic ? resolvedPlatform : platform;
+        final resolvedId = extractVideoId(effectivePlatform, resolved);
+        final appId = await _resolveAppId(effectivePlatform, resolvedId);
         return ParsedVideoLink(
-          platform: platform,
+          platform: effectivePlatform,
           videoId: resolvedId,
+          appId: appId,
           resolvedUrl: resolved,
           rawUrl: rawUrl,
         );
@@ -273,7 +317,42 @@ class VideoPlatforms {
         h == 'youtu.be';
   }
 
-  /// 手动跟随 3xx（最多 5 跳），返回最终地址；中途失败返回最后拿到的地址
+  /// 补充 App 深链要用的辅助 id
+  static Future<String?> _resolveAppId(String platform, String? videoId) async {
+    if (videoId == null || videoId.isEmpty) return null;
+    if (platform == bilibili) {
+      if (videoId.startsWith('av')) return videoId.substring(2);
+      if (videoId.startsWith('BV')) return _fetchBilibiliAid(videoId);
+    }
+    // 抖音、YouTube、小红书等直接用 videoId 拼 scheme；知乎的 id 自带类型前缀
+    return null;
+  }
+
+  /// 用 B 站公开接口把 BV 号换成 av 数字号（失败返回 null，跳转时退回 BV 直链）
+  static Future<String?> _fetchBilibiliAid(String bvid) async {
+    final client = http.Client();
+    try {
+      final uri = Uri.parse('https://api.bilibili.com/x/web-interface/view?bvid=$bvid');
+      final resp = await client.get(
+        uri,
+        headers: {'User-Agent': _ua, 'Referer': 'https://www.bilibili.com/'},
+      ).timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (data is Map) {
+          final d = data['data'];
+          if (d is Map && d['aid'] != null) return d['aid'].toString();
+        }
+      }
+    } catch (_) {
+      // 网络不通、接口改版都不影响主流程
+    } finally {
+      client.close();
+    }
+    return null;
+  }
+
+  /// 手动跟随 3xx（最多 5 跳），返回最终地址
   static Future<String?> _followRedirects(String url) async {
     final client = http.Client();
     try {

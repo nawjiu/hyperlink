@@ -30,7 +30,7 @@ class BackupData {
 ///
 /// 当前格式（format 2，.json）：
 /// {
-///   "app": "piandan",
+///   "app": "hyperlink",
 ///   "format": 2,
 ///   "exportedAt": "2026-12-22T12:00:00.000Z",
 ///   "categoryCount": 2,
@@ -46,7 +46,7 @@ class BackupData {
 ///   ]
 /// }
 ///
-/// 同时兼容旧版「菜谱本」的备份（顶层是 recipes 数组的 name/rawLink/videoId）以及「纯视频对象数组」的简化格式。
+/// 同时兼容旧版「菜谱本」「片单」的备份（顶层是 recipes 数组 / categories 数组）以及「纯对象数组」的简化格式。
 class BackupService {
   BackupService._();
 
@@ -69,6 +69,7 @@ class BackupService {
                 'note': v.note,
                 'platform': v.platform,
                 'videoId': v.videoId,
+                'appId': v.appId,
                 'rawLink': v.rawLink,
                 'resolvedUrl': v.resolvedUrl,
                 'createdAt': v.createdAt,
@@ -79,7 +80,7 @@ class BackupService {
     });
 
     final payload = <String, Object?>{
-      'app': 'piandan',
+      'app': 'hyperlink',
       'format': formatVersion,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'categoryCount': categories.length,
@@ -103,7 +104,7 @@ class BackupService {
       return const BackupData(
         drafts: [],
         invalidCount: 0,
-        error: '这个文件不是片单的备份文件（内容解析失败）',
+        error: '这个文件不是 Hyperlink 的备份文件（内容解析失败）',
       );
     }
 
@@ -176,7 +177,7 @@ class BackupService {
       return const BackupData(
         drafts: [],
         invalidCount: 0,
-        error: '这个文件里没有视频列表，请选择片单导出的 .json 备份文件',
+        error: '这个文件里没有列表数据，请选择 Hyperlink 导出的 .json 备份文件',
       );
     }
 
@@ -184,7 +185,7 @@ class BackupService {
       return BackupData(
         drafts: const [],
         invalidCount: invalid,
-        error: invalid > 0 ? '文件里没有一条格式正确的视频（至少要有标题和链接）' : '文件里没有视频',
+        error: invalid > 0 ? '文件里没有一条格式正确的收藏（至少要有标题和链接）' : '文件里没有收藏内容',
       );
     }
 
@@ -215,6 +216,9 @@ class BackupService {
     final videoIdRaw = raw['videoId'] ?? raw['video_id'];
     final videoId = videoIdRaw is String && videoIdRaw.trim().isNotEmpty ? videoIdRaw.trim() : null;
 
+    final appIdRaw = raw['appId'] ?? raw['app_id'];
+    final appId = appIdRaw is String && appIdRaw.trim().isNotEmpty ? appIdRaw.trim() : null;
+
     final resolvedRaw = raw['resolvedUrl'] ?? raw['resolved_url'];
     final resolvedUrl = resolvedRaw is String && resolvedRaw.trim().isNotEmpty ? resolvedRaw.trim() : null;
 
@@ -233,6 +237,7 @@ class BackupService {
       note: note.length > 1000 ? note.substring(0, 1000) : note,
       platform: platform,
       videoId: videoId,
+      appId: appId,
       rawLink: rawLink,
       resolvedUrl: resolvedUrl,
       createdAt: createdAt,

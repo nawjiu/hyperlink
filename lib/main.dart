@@ -32,7 +32,7 @@ class PiandanApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '片单',
+      title: 'Hyperlink',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

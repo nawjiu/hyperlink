@@ -391,21 +391,21 @@ class _VideoEditPageState extends State<VideoEditPage> {
       return;
     }
     if (linkText.isEmpty) {
-      setState(() => _linkError = '把视频的分享链接粘贴进来');
+      setState(() => _linkError = '把链接粘贴进来');
       return;
     }
     final parsed = _parsed;
     if (_linkState == _LinkState.failed || parsed == null || !parsed.hasUrl) {
-      setState(() => _linkError = '没找到可用链接，把整段分享文字或视频网址粘贴进来');
+      setState(() => _linkError = '没找到可用链接，把整段分享文字或网址粘贴进来');
       return;
     }
     if (title.isEmpty) {
-      setState(() => _titleError = '给这个视频起个标题吧');
+      setState(() => _titleError = '给这条收藏起个标题吧');
       _titleFocus.requestFocus();
       return;
     }
     if (_categoryId < 0) {
-      _toast('请先选择这个视频要放进的分类');
+      _toast('请先选择要放进的分类');
       return;
     }
     if (_saving) return;
@@ -429,6 +429,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           note: note,
           platform: parsed.platform,
           videoId: parsed.videoId,
+          appId: parsed.appId,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -441,6 +442,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           note: note,
           platform: parsed.platform,
           videoId: parsed.videoId,
+          appId: parsed.appId,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -557,7 +559,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         AppColors.amberSoft,
         AppColors.amber,
         const Icon(Icons.info_rounded, size: 16, color: AppColors.amber),
-        '没找到链接。把分享文字整段粘贴进来，或直接粘贴视频网址',
+        '没找到链接。把分享文字整段粘贴进来，或直接粘贴网页地址',
       );
     }
     final parsed = _parsed;
@@ -568,7 +570,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         AppColors.greenSoft,
         AppColors.green,
         const Icon(Icons.check_circle_rounded, size: 16, color: AppColors.green),
-        '已识别：${parsed.label} · 点开可直达${parsed.label}视频',
+        '已识别：${parsed.label} · 点开可直达${parsed.label}',
       );
     }
     if (parsed.platform != VideoPlatforms.generic) {
@@ -576,14 +578,14 @@ class _VideoEditPageState extends State<VideoEditPage> {
         AppColors.infoSoft,
         AppColors.info,
         const Icon(Icons.info_rounded, size: 16, color: AppColors.info),
-        '已识别：${parsed.label}链接 · 打开时用浏览器或对应 App 打开',
+        '已识别：${parsed.label}链接 · 打开时优先直达${parsed.label} App',
       );
     }
     return _banner(
       AppColors.amberSoft,
       AppColors.amber,
       const Icon(Icons.public_rounded, size: 16, color: AppColors.amber),
-      '这是普通网页链接 · 点开时会用浏览器打开',
+      '这是普通网页链接 · 点开会优先交给对应 App，没有时用浏览器打开',
     );
   }
 
@@ -633,7 +635,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(isEditing ? '编辑视频' : '添加视频')),
+        appBar: AppBar(title: Text(isEditing ? '编辑链接' : '添加链接')),
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => FocusScope.of(context).unfocus(),
@@ -647,7 +649,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _stepLabel('1', '视频链接（分享文字或网址都行）'),
+                      _stepLabel('1', '链接（分享文字或网址都行）'),
                       const SizedBox(height: 10),
                       TextField(
                         controller: _linkController,
@@ -657,7 +659,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                         keyboardType: TextInputType.multiline,
                         style: const TextStyle(fontSize: 14.5, height: 1.5, color: AppColors.ink),
                         decoration: _inputDecoration(
-                          hint: '长按粘贴：在抖音 / B站 / 快手 / 小红书 / 视频号 / YouTube 里点「分享 → 复制链接」，整段文字贴进来',
+                          hint: '长按粘贴：抖音 / B站 / 小红书 / 知乎 / 微博 / 快手 / YouTube 的分享文字，或者任何网页、帖子地址',
                           errorText: _linkError,
                         ),
                       ),
@@ -714,7 +716,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                           }
                         },
                         style: const TextStyle(fontSize: 15.5, color: AppColors.ink),
-                        decoration: _inputDecoration(hint: '例如：番茄炒蛋的 3 种做法', errorText: _titleError),
+                        decoration: _inputDecoration(hint: '例如：这个帖子讲得很清楚 / 3 步做出番茄炒蛋', errorText: _titleError),
                       ),
                       const SizedBox(height: 8),
                       const Text(
@@ -745,7 +747,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                         keyboardType: TextInputType.multiline,
                         style: const TextStyle(fontSize: 14.5, height: 1.5, color: AppColors.ink),
                         decoration: _inputDecoration(
-                          hint: '记点什么都行：食材清单、关键步骤、从第几分钟开始看、为什么想看…',
+                          hint: '记点什么都行：关键步骤、食材清单、从第几分钟看、为什么收藏…',
                         ),
                       ),
                     ],
@@ -798,7 +800,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '这里只保存标题、备注和链接，不下载视频。点「去 xx 看」时会直接跳到对应 App 里的原视频。',
+                          '这里只保存标题、备注和链接，不下载内容。点「去 xx 看」时会直接跳到对应 App 里的原内容。',
                           style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF5B5578)),
                         ),
                       ),

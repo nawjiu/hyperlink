@@ -151,7 +151,7 @@ class _ImportMappingPageState extends State<ImportMappingPage> {
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: AppColors.ink),
                           ),
                           subtitle: Text(
-                            '已有 ${cat.videoCount} 个视频',
+                            '已有 ${cat.videoCount} 条链接',
                             style: const TextStyle(fontSize: 12.5, color: AppColors.sub),
                           ),
                           dense: true,
@@ -242,7 +242,7 @@ class _ImportMappingPageState extends State<ImportMappingPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${src.name}（${src.count} 个视频）',
+                                  '${src.name}（${src.count} 条链接）',
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -309,7 +309,7 @@ class _ImportMappingPageState extends State<ImportMappingPage> {
                 const Padding(
                   padding: EdgeInsets.only(bottom: 10),
                   child: Text(
-                    '导入时自动去重：目标分类里已有「相同标题 + 相同链接」的视频会自动跳过',
+                    '导入时自动去重：目标分类里已有「相同标题 + 相同链接」的收藏会自动跳过',
                     style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.sub),
                   ),
                 ),
@@ -324,7 +324,7 @@ class _ImportMappingPageState extends State<ImportMappingPage> {
                       textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     ),
                     child: Text(
-                      widget.isPartial ? '下一步：勾选要导入的视频' : '开始导入 $_incomingVideos 个视频',
+                      widget.isPartial ? '下一步：勾选要导入的链接' : '开始导入 $_incomingVideos 条链接',
                     ),
                   ),
                 ),

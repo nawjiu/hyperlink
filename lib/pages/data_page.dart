@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../app_style.dart';
+import '../models/category.dart';
 import '../models/video_item.dart';
 import '../providers/collection_provider.dart';
 import '../services/backup_service.dart';
@@ -17,8 +18,8 @@ import 'import_mapping_page.dart';
 import 'import_pick_page.dart';
 
 /// 导入导出：
-/// - 导出：全部导出，或勾选部分分类导出
-/// - 导入：选 .json 文件后，可选 全部导入 / 部分导入 / 完整覆盖；
+/// - 导出：全部导出，或进入两级勾选页——可以勾整个分类，也可以展开只勾分类里的某几条链接
+/// - 导入：选 .json 后，可选 全部导入 / 部分导入 / 完整覆盖；
 ///   合并类导入支持把文件里的每个分类「合并到现有分类」或「按原名新建分类」，并且自动去重
 class DataPage extends StatefulWidget {
   const DataPage({super.key});
@@ -32,17 +33,27 @@ class _DataPageState extends State<DataPage> {
 
   // ---------------------------------------------------------------- 导出
 
-  /// 点「导出」先选：全部导出 or 勾选分类导出
+  Map<String, List<VideoItem>> _groupByCategoryName(
+    List<VideoCategory> categories,
+    Map<int, List<VideoItem>> videosByCategory,
+  ) {
+    return <String, List<VideoItem>>{
+      for (final c in categories) c.name: videosByCategory[c.id] ?? <VideoItem>[],
+    };
+  }
+
+  /// 点「导出」先选：全部导出 or 自选分类 / 链接导出
   Future<void> _openExportSheet() async {
     if (_busy) return;
     final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
 
-    final grouped = await provider.exportGrouped();
-    final totalVideos = grouped.values.fold<int>(0, (sum, list) => sum + list.length);
+    final categories = provider.categories;
+    final videosByCategory = await provider.videosGroupedByCategoryId();
     if (!mounted) return;
+    final totalVideos = provider.totalVideos;
     if (totalVideos == 0) {
-      messenger.showSnackBar(const SnackBar(content: Text('还没有视频可以导出，先去加几个吧')));
+      messenger.showSnackBar(const SnackBar(content: Text('还没有收藏可以导出，先去加几条链接吧')));
       return;
     }
 
@@ -66,7 +77,7 @@ class _DataPageState extends State<DataPage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '手机上现在共有 ${grouped.length} 个分类、$totalVideos 个视频',
+                  '现在共有 ${categories.length} 个分类、$totalVideos 条链接',
                   style: const TextStyle(fontSize: 13.5, color: AppColors.sub),
                 ),
                 const SizedBox(height: 14),
@@ -75,10 +86,10 @@ class _DataPageState extends State<DataPage> {
                   color: AppColors.primary,
                   background: AppColors.primarySoft,
                   title: '全部导出',
-                  subtitle: '把全部 ${grouped.length} 个分类、$totalVideos 个视频打包成一个备份文件',
+                  subtitle: '把全部 ${categories.length} 个分类、$totalVideos 条链接打包成一个备份文件',
                   onTap: () {
                     Navigator.pop(sheetContext);
-                    _doExport(grouped);
+                    _doExport(_groupByCategoryName(categories, videosByCategory));
                   },
                 ),
                 const SizedBox(height: 10),
@@ -86,11 +97,11 @@ class _DataPageState extends State<DataPage> {
                   icon: Icons.checklist_rounded,
                   color: AppColors.info,
                   background: AppColors.infoSoft,
-                  title: '选择分类导出',
-                  subtitle: '只导出你勾选的分类，方便把某一类单独分享给朋友',
+                  title: '自选分类 / 链接导出',
+                  subtitle: '勾整个分类，或展开分类只勾其中某几条链接；支持一键全选',
                   onTap: () async {
                     Navigator.pop(sheetContext);
-                    await _exportSelectedCategories(grouped);
+                    await _exportPicked(categories, videosByCategory);
                   },
                 ),
               ],
@@ -101,18 +112,24 @@ class _DataPageState extends State<DataPage> {
     );
   }
 
-  Future<void> _exportSelectedCategories(Map<String, List<VideoItem>> grouped) async {
-    final categories = context.read<CollectionProvider>().categories;
-    final selectedNames = await Navigator.of(context).push<List<String>>(
-      MaterialPageRoute(builder: (_) => ExportPickPage(categories: categories)),
+  Future<void> _exportPicked(
+    List<VideoCategory> categories,
+    Map<int, List<VideoItem>> videosByCategory,
+  ) async {
+    final picked = await Navigator.of(context).push<List<VideoItem>>(
+      MaterialPageRoute(
+        builder: (_) => ExportPickPage(categories: categories, videosByCategory: videosByCategory),
+      ),
     );
-    if (selectedNames == null || selectedNames.isEmpty || !mounted) return;
+    if (picked == null || picked.isEmpty || !mounted) return;
 
-    final subset = <String, List<VideoItem>>{};
-    for (final name in selectedNames) {
-      subset[name] = grouped[name] ?? <VideoItem>[];
+    // 按分类顺序重新分组，保持和列表一致的顺序
+    final grouped = <String, List<VideoItem>>{};
+    for (final c in categories) {
+      final list = picked.where((v) => v.categoryName == c.name).toList();
+      if (list.isNotEmpty) grouped[c.name] = list;
     }
-    await _doExport(subset);
+    await _doExport(grouped);
   }
 
   Future<void> _doExport(Map<String, List<VideoItem>> grouped) async {
@@ -120,7 +137,7 @@ class _DataPageState extends State<DataPage> {
     final messenger = ScaffoldMessenger.of(context);
     final totalVideos = grouped.values.fold<int>(0, (sum, list) => sum + list.length);
     if (totalVideos == 0) {
-      messenger.showSnackBar(const SnackBar(content: Text('选中的分类里没有视频')));
+      messenger.showSnackBar(const SnackBar(content: Text('选中的内容里没有链接')));
       return;
     }
 
@@ -131,19 +148,19 @@ class _DataPageState extends State<DataPage> {
       final now = DateTime.now();
       String two(int v) => v.toString().padLeft(2, '0');
       final stamp = '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
-      final file = File('${dir.path}/piandan-backup-$stamp.json');
+      final file = File('${dir.path}/hyperlink-backup-$stamp.json');
       await file.writeAsString(json, flush: true);
 
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'application/json')],
-          subject: '片单备份',
-          text: '片单备份：${grouped.length} 个分类，$totalVideos 个视频（用片单 App 导入即可）',
+          subject: 'Hyperlink 备份',
+          text: 'Hyperlink 备份：${grouped.length} 个分类，$totalVideos 条链接（用 Hyperlink App 导入即可）',
         ),
       );
       if (mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('已生成备份文件（${grouped.length} 个分类 · $totalVideos 个视频），选个应用发给朋友或存起来吧')),
+          SnackBar(content: Text('已生成备份文件（${grouped.length} 个分类 · $totalVideos 条链接），选个应用发给朋友或存起来吧')),
         );
       }
     } catch (e) {
@@ -196,8 +213,8 @@ class _DataPageState extends State<DataPage> {
     final totalVideos = provider.totalVideos;
     final totalCategories = provider.categories.length;
     final summary = data.invalidCount > 0
-        ? '文件里共 ${data.videoCount} 个视频、${data.categoryCount} 个分类（另有 ${data.invalidCount} 条格式不对，已忽略）'
-        : '文件里共 ${data.videoCount} 个视频、${data.categoryCount} 个分类';
+        ? '文件里共 ${data.videoCount} 条链接、${data.categoryCount} 个分类（另有 ${data.invalidCount} 条格式不对，已忽略）'
+        : '文件里共 ${data.videoCount} 条链接、${data.categoryCount} 个分类';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -226,7 +243,7 @@ class _DataPageState extends State<DataPage> {
                   color: AppColors.primary,
                   background: AppColors.primarySoft,
                   title: '全部导入',
-                  subtitle: '导入文件里的全部视频。下一步可选每个分类合并到哪、或按原名新建；重复的自动跳过',
+                  subtitle: '导入文件里的全部链接。下一步可选每个分类合并到哪、或按原名新建；重复的自动跳过',
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _startImport(data, partial: false);
@@ -238,7 +255,7 @@ class _DataPageState extends State<DataPage> {
                   color: AppColors.info,
                   background: AppColors.infoSoft,
                   title: '部分导入',
-                  subtitle: '先选每个分类导入到哪，再进入列表勾选要导入的视频；重复的自动跳过',
+                  subtitle: '先选每个分类导入到哪，再勾选要导入的链接（可整类勾，也可只勾几条）；重复的自动跳过',
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _startImport(data, partial: true);
@@ -250,14 +267,14 @@ class _DataPageState extends State<DataPage> {
                   color: AppColors.danger,
                   background: AppColors.dangerSoft,
                   title: '完整覆盖',
-                  subtitle: '清空手机上现有的 $totalCategories 个分类、$totalVideos 个视频，完全按文件里的分类和视频替换',
+                  subtitle: '清空现有的 $totalCategories 个分类、$totalVideos 条链接，完全按文件里的分类和内容替换',
                   onTap: () async {
                     Navigator.pop(sheetContext);
                     final confirmed = await _confirmReplace(totalCategories, totalVideos, data);
                     if (confirmed != true || !mounted) return;
                     final out = await provider.importReplace(data.drafts);
                     messenger.showSnackBar(
-                      SnackBar(content: Text('已用文件里的 ${out.importedVideos} 个视频（${out.addedCategories} 个分类）覆盖完成')),
+                      SnackBar(content: Text('已用文件里的 ${out.importedVideos} 条链接（${out.addedCategories} 个分类）覆盖完成')),
                     );
                   },
                 ),
@@ -269,7 +286,7 @@ class _DataPageState extends State<DataPage> {
     );
   }
 
-  /// 合并类导入：先选分类映射，部分导入再进勾选页，然后统一交给 provider 去重入库
+  /// 合并类导入：先选分类映射，部分导入再进两级勾选页，然后统一交给 provider 去重入库
   Future<void> _startImport(BackupData data, {required bool partial}) async {
     final provider = context.read<CollectionProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -324,7 +341,7 @@ class _DataPageState extends State<DataPage> {
     messenger.showSnackBar(SnackBar(content: Text(_mergeMessage(out))));
   }
 
-  /// 按映射表把每条视频的分类名改写成目标分类名（映射表：源分类名 → 目标分类名）
+  /// 按映射表把每条收藏的分类名改写成目标分类名（映射表：源分类名 → 目标分类名）
   VideoDraft _remapDraft(VideoDraft d, Map<String, String> mapping) {
     final target = mapping[d.categoryName] ?? mapping[d.categoryName.trim()];
     if (target == null || target == d.categoryName) return d;
@@ -334,6 +351,7 @@ class _DataPageState extends State<DataPage> {
       note: d.note,
       platform: d.platform,
       videoId: d.videoId,
+      appId: d.appId,
       rawLink: d.rawLink,
       resolvedUrl: d.resolvedUrl,
       createdAt: d.createdAt,
@@ -341,8 +359,8 @@ class _DataPageState extends State<DataPage> {
   }
 
   String _mergeMessage(ImportOutcome out) {
-    final buffer = StringBuffer('已导入 ${out.importedVideos} 个视频');
-    if (out.skippedVideos > 0) buffer.write('，跳过 ${out.skippedVideos} 个重复的');
+    final buffer = StringBuffer('已导入 ${out.importedVideos} 条链接');
+    if (out.skippedVideos > 0) buffer.write('，跳过 ${out.skippedVideos} 条重复的');
     if (out.addedCategories > 0) buffer.write('，新建 ${out.addedCategories} 个分类');
     return buffer.toString();
   }
@@ -355,7 +373,7 @@ class _DataPageState extends State<DataPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('确定完整覆盖？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
         content: Text(
-          '手机上的 $currentCategories 个分类、$currentVideos 个视频会被全部删除，换成文件里的 ${data.categoryCount} 个分类、${data.videoCount} 个视频。删除后无法恢复，建议先导出一份备份。',
+          '手机上的 $currentCategories 个分类、$currentVideos 条链接会被全部删除，换成文件里的 ${data.categoryCount} 个分类、${data.videoCount} 条链接。删除后无法恢复，建议先导出一份备份。',
           style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
@@ -445,7 +463,7 @@ class _DataPageState extends State<DataPage> {
             children: [
               _statBox('$totalCategories', '个分类'),
               const SizedBox(width: 12),
-              _statBox('$totalVideos', '个视频'),
+              _statBox('$totalVideos', '条链接'),
             ],
           ),
           const SizedBox(height: 14),
@@ -453,8 +471,8 @@ class _DataPageState extends State<DataPage> {
             icon: Icons.ios_share_rounded,
             title: '导出备份',
             desc: totalVideos == 0
-                ? '还没有视频可以导出。先回到首页添加分类和视频吧。'
-                : '生成一份 .json 备份文件，可以发给朋友、存到网盘，换手机时再导入。支持全部导出，也支持只勾选部分分类导出。',
+                ? '还没有收藏可以导出。先回到首页添加分类和链接吧。'
+                : '生成一份 .json 备份文件，可以发给朋友、存到网盘，换手机时再导入。可以全部导出，也可以自己挑：勾整个分类，或展开分类只勾其中几条链接。',
             action: FilledButton.icon(
               onPressed: (_busy || totalVideos == 0) ? null : _openExportSheet,
               style: FilledButton.styleFrom(
@@ -467,14 +485,14 @@ class _DataPageState extends State<DataPage> {
                 textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
               icon: const Icon(Icons.ios_share_rounded, size: 18),
-              label: Text(totalVideos == 0 ? '还没有可导出的视频' : '选择全部或部分分类导出'),
+              label: Text(totalVideos == 0 ? '还没有可导出的链接' : '选择全部或部分内容导出'),
             ),
           ),
           const SizedBox(height: 14),
           _sectionCard(
             icon: Icons.download_rounded,
             title: '导入备份',
-            desc: '选择朋友发来的或之前备份的 .json 文件（旧版「菜谱本」的备份也能导入）。\n· 全部导入 / 部分导入：可以选每个分类合并到现有分类，或按原名新建分类；同分类下「标题 + 链接」相同的视频自动跳过\n· 完整覆盖：清空现有数据，完全按文件里的分类和视频替换',
+            desc: '选择朋友发来的或之前备份的 .json 文件（旧版「菜谱本」「片单」的备份也能导入）。\n· 全部导入 / 部分导入：先选每个分类合并到现有分类还是按原名新建分类；部分导入还会进入勾选页，可以整类勾选、展开只勾几条，或一键全选；同分类下「标题 + 链接」相同的自动跳过\n· 完整覆盖：清空现有数据，完全按文件里的分类和内容替换',
             action: OutlinedButton.icon(
               onPressed: _busy ? null : _pickImportFile,
               style: OutlinedButton.styleFrom(
@@ -490,7 +508,7 @@ class _DataPageState extends State<DataPage> {
           ),
           const SizedBox(height: 18),
           const Text(
-            '说明：备份文件里只有分类名、标题、备注和视频链接，不含视频本身；导入导出全部在本机完成，不会上传任何数据。',
+            '说明：备份文件里只有分类名、标题、备注和链接，不含内容本身；导入导出全部在本机完成，不会上传任何数据。',
             style: TextStyle(fontSize: 12.5, height: 1.55, color: AppColors.sub),
           ),
         ],

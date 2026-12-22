@@ -11,14 +11,14 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String _dbName = 'piandan.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
   static const String _catTable = 'categories';
   static const String _videoTable = 'videos';
 
   /// 查视频时统一联表带上分类名
   static const String _videoSelect = '''
     SELECT v.id, v.category_id, c.name AS category_name, v.title, v.note, v.platform,
-           v.video_id, v.raw_link, v.resolved_url, v.created_at, v.updated_at
+           v.video_id, v.app_id, v.raw_link, v.resolved_url, v.created_at, v.updated_at
     FROM videos v
     JOIN categories c ON c.id = v.category_id
   ''';
@@ -52,6 +52,7 @@ class DatabaseHelper {
             note TEXT NOT NULL DEFAULT '',
             platform TEXT NOT NULL DEFAULT 'generic',
             video_id TEXT,
+            app_id TEXT,
             raw_link TEXT NOT NULL,
             resolved_url TEXT,
             created_at INTEGER NOT NULL,
@@ -60,6 +61,16 @@ class DatabaseHelper {
         ''');
         await db.execute('CREATE INDEX idx_videos_category ON $_videoTable(category_id)');
         await db.execute('CREATE INDEX idx_videos_title ON $_videoTable(title)');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          // v3.0 新增：App 深链辅助 id（B 站 av 号）
+          try {
+            await db.execute('ALTER TABLE $_videoTable ADD COLUMN app_id TEXT');
+          } catch (_) {
+            // 列已存在等情况直接忽略
+          }
+        }
       },
     );
   }

@@ -1,11 +1,11 @@
 import '../services/video_platforms.dart';
 
-/// 导入去重键：同一分类 + 同标题 + 同链接 视为同一条视频
+/// 导入去重键：同一分类 + 同标题 + 同链接 视为同一条收藏
 String buildVideoDedupeKey(String categoryName, String title, String rawLink) {
   return '${categoryName.trim().toLowerCase()}||${title.trim().toLowerCase()}||${rawLink.trim().toLowerCase()}';
 }
 
-/// 一条已保存的视频收藏
+/// 一条已保存的链接收藏（视频、帖子、文章都行）
 class VideoItem {
   const VideoItem({
     this.id,
@@ -15,6 +15,7 @@ class VideoItem {
     this.note = '',
     required this.platform,
     this.videoId,
+    this.appId,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -33,11 +34,14 @@ class VideoItem {
   /// 备注，可为空
   final String note;
 
-  /// 平台标识，见 [VideoPlatforms]：douyin / bilibili / kuaishou / xiaohongshu / wechat / youtube / generic
+  /// 平台标识，见 [VideoPlatforms]：douyin / bilibili / kuaishou / xiaohongshu / wechat / youtube / zhihu / weibo / generic
   final String platform;
 
-  /// 平台内的视频号，识别不出时为空
+  /// 平台内内容 id（抖音 aweme id、B 站 BV 号、知乎 answer:xx、YouTube 11 位 id…），识别不出时为空
   final String? videoId;
+
+  /// App 深链要用的辅助 id（B 站：av 数字号）
+  final String? appId;
 
   /// 从分享文字里抠出来的原始链接
   final String rawLink;
@@ -67,6 +71,7 @@ class VideoItem {
       note: (map['note'] as String?) ?? '',
       platform: (map['platform'] as String?) ?? VideoPlatforms.generic,
       videoId: map['video_id'] as String?,
+      appId: map['app_id'] as String?,
       rawLink: map['raw_link'] as String,
       resolvedUrl: map['resolved_url'] as String?,
       createdAt: map['created_at'] as int,
@@ -82,6 +87,7 @@ class VideoItem {
       'note': note,
       'platform': platform,
       'video_id': videoId,
+      'app_id': appId,
       'raw_link': rawLink,
       'resolved_url': resolvedUrl,
       'created_at': createdAt,
@@ -94,7 +100,7 @@ class VideoItem {
   }
 }
 
-/// 备份文件里的一条视频（还没入库，分类只有名字没有 id）
+/// 备份文件里的一条收藏（还没入库，分类只有名字没有 id）
 class VideoDraft {
   const VideoDraft({
     required this.categoryName,
@@ -102,6 +108,7 @@ class VideoDraft {
     this.note = '',
     required this.platform,
     this.videoId,
+    this.appId,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -112,6 +119,7 @@ class VideoDraft {
   final String note;
   final String platform;
   final String? videoId;
+  final String? appId;
   final String rawLink;
   final String? resolvedUrl;
   final int createdAt;

@@ -31,7 +31,8 @@ jobs:
       - name: Show Flutter version
         run: flutter --version
 
-      # android/ 不入库，每次用当前 Flutter 模板重新生成，避免 Gradle / AGP 版本写死
+      # android/ 不入库，每次用当前 Flutter 模板重新生成。
+      # org / project 保持 com.piandan.piandan 不变：和旧版「片单」包名一致，可以直接覆盖安装、数据保留。
       - name: Generate Android platform folder
         run: |
           flutter create --platforms=android --org com.piandan --project-name piandan /tmp/tpl
@@ -50,19 +51,24 @@ jobs:
       - name: Analyze (report only)
         run: flutter analyze || true
 
-      - name: Build release APK
-        run: flutter build apk --release
+      # 体积优化：按 ABI 拆分（每个包只含一种架构的 Flutter 引擎，体积约为通用包的一半）
+      # + Dart 混淆（再省一点，并生成符号表方便以后定位堆栈）
+      - name: Build release APKs (split per ABI, obfuscated)
+        run: flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols
 
-      - name: Collect APK
+      - name: Collect APKs
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/piandan-${GITHUB_REF_NAME}.apk"
+          V="${GITHUB_REF_NAME}"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk   "dist/hyperlink-${V}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/hyperlink-${V}-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk      "dist/hyperlink-${V}-x86_64.apk"
           ls -lh dist
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: piandan-apk
+          name: hyperlink-apk
           path: dist/*.apk
           retention-days: 30
 
@@ -70,25 +76,29 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: 片单 ${{ github.ref_name }}
+          name: Hyperlink ${{ github.ref_name }}
           body: |
-            ## 片单 ${{ github.ref_name }}（Android）
+            ## Hyperlink ${{ github.ref_name }}（Android）
 
-            通用型视频收藏：把各平台想看的视频，按分类收好，点一下直达原 App。
+            通用链接收藏：视频、帖子、文章……各类链接按分类收好，点「去 xx 看」尽量直达对应 App。
 
-            ### 下载安装
-            1. 点下面的 `piandan-${{ github.ref_name }}.apk` 下载到手机
-            2. 点安装包，允许「安装未知来源应用」后安装
-            3. 首次打开先新建一个分类（比如「做菜」「教程」「想看」），进去后点「添加视频」：在目标 App 里点分享 → 复制链接，回到片单粘贴、填标题（备注选填）保存
+            ### 下载哪个？（按手机架构拆成 3 个包，单个体积约为通用包的一半）
+            - `hyperlink-${{ github.ref_name }}-arm64-v8a.apk` —— **绝大多数手机选这个**（近几年的安卓机基本都是 64 位）
+            - `hyperlink-${{ github.ref_name }}-armeabi-v7a.apk` —— 较老的 32 位手机 / 部分低端机
+            - `hyperlink-${{ github.ref_name }}-x86_64.apk` —— 电脑上的安卓模拟器用
 
-            ### 本版功能
-            - 通用链接：不限抖音，B 站 / 快手 / 小红书 / 微信视频号 / YouTube / 普通网页都能存
-            - 自动识别平台，点「去 xx 看」直接跳对应 App 的视频，识别不了的用浏览器打开
-            - 分类管理：新建 / 重命名 / 删除分类，视频按分类收纳，可随时改到别的分类
-            - 每条视频可写备注；卡片默认只显示一行备注，点卡片展开看全部
-            - 按标题、备注搜索（分类内搜索 + 首页跨分类全局搜索）
-            - 备份导出为 .json；导入支持「全部导入 / 部分导入 / 完整覆盖」，也能导入旧版「菜谱本」的备份
+            不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
+            可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏。
+            ### 本版内容（v3.0.0）
+            - 应用更名 **Hyperlink**（原「片单」），全新链环图标
+            - **B 站链接修复**：增加 av 号深链 `bilibili://video/{aid}`（加收藏时通过 B 站公开接口把 BV 号换成 av 号），不再直接甩给浏览器
+            - 收藏范围扩到「各类链接」：抖音、B站、快手、小红书、微信视频号、YouTube、知乎、微博，以及任意网页、帖子、文章地址
+            - 打开顺序：对应 App 深链 → 平台网页地址（系统优先交给对应 App）→ 解析后的最终地址 → 原始链接
+            - **导出**：全部导出；或两级勾选——勾整个分类、展开分类只勾其中几条链接、右上角一键全选
+            - **导入**：全部导入 / 部分导入 / 完整覆盖；合并类导入先选每个分类合并到现有分类还是按原名新建；部分导入同样是两级勾选 + 全选；按「目标分类 + 标题 + 链接」自动去重
+            - 包体优化：按 ABI 拆分 + Dart 混淆，单个安装包体积减半
+
+            > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
           files: dist/*.apk
           generate_release_notes: false

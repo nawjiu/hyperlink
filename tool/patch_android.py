@@ -12,7 +12,7 @@ import sys
 
 MANIFEST = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 
-APP_LABEL = "片单"
+APP_LABEL = "Hyperlink"
 EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <queries>
@@ -35,6 +35,10 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="xhsdiscover"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="zhihu"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>

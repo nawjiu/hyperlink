@@ -203,7 +203,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink),
         ),
         content: Text(
-          count > 0 ? '分类里的 $count 个视频也会一起删掉，删除后找不回来。' : '这个分类里没有视频，删掉不影响任何收藏。',
+          count > 0 ? '分类里的 $count 条链接也会一起删掉，删除后找不回来。' : '这个分类里没有链接，删掉不影响任何收藏。',
           style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
@@ -291,9 +291,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('删除这条视频？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
+        title: const Text('删除这条链接？', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
         content: Text(
-          '删除后「${video.title}」这条记录就找不回了，原平台上的视频不受影响。',
+          '删除后「${video.title}」这条记录就找不回了，原平台上的内容不受影响。',
           style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
         ),
         actions: [
@@ -340,7 +340,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
               ),
               ActionTile(
                 icon: Icons.edit_rounded,
-                title: '编辑视频',
+                title: '编辑链接',
                 onTap: () async {
                   Navigator.pop(sheetContext);
                   final changed = await Navigator.of(context).push<bool>(
@@ -399,7 +399,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
         textInputAction: TextInputAction.search,
         style: const TextStyle(fontSize: 15, color: AppColors.ink),
         decoration: InputDecoration(
-          hintText: '搜标题或备注，所有分类一起找',
+          hintText: '搜标题或备注，全部链接一起找',
           hintStyle: const TextStyle(fontSize: 15, color: AppColors.hint),
           prefixIcon: const Padding(
             padding: EdgeInsets.only(left: 14, right: 8),
@@ -435,7 +435,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
           const SizedBox(height: 14),
           Center(
             child: Text(
-              '没找到「$_keyword」相关的视频',
+              '没找到「$_keyword」相关的链接',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink),
             ),
@@ -443,7 +443,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
           const SizedBox(height: 8),
           const Center(
             child: Text(
-              '搜索会同时匹配标题和备注；也可以回到分类里添加新的视频',
+              '搜索会同时匹配标题和备注；也可以回到分类里添加新的链接',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13.5, height: 1.5, color: AppColors.sub),
             ),
@@ -540,7 +540,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '片单',
+                          'Hyperlink',
                           style: TextStyle(
                             fontSize: 26,
                             fontWeight: FontWeight.w700,
@@ -550,7 +550,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          '各平台想看的视频，按分类收好',
+                          '各种链接，按分类收好',
                           style: TextStyle(fontSize: 13, color: AppColors.sub),
                         ),
                       ],
@@ -673,7 +673,7 @@ class _CategoryTile extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                '${category.videoCount} 个视频',
+                '${category.videoCount} 条链接',
                 style: TextStyle(
                   fontSize: 12,
                   color: palette.fg.withValues(alpha: 0.72),
@@ -712,14 +712,14 @@ class _EmptyCategoriesView extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         const Center(
-          child: Text('先建一个分类，再往里放视频', style: TextStyle(fontSize: 14, color: AppColors.sub)),
+          child: Text('先建一个分类，再把链接收进来', style: TextStyle(fontSize: 14, color: AppColors.sub)),
         ),
         const SizedBox(height: 24),
-        const _StepRow(index: '1', text: '新建一个分类，比如「做菜」「教程」「想看」'),
+        const _StepRow(index: '1', text: '新建一个分类，比如「好帖」「做菜」「想买」'),
         const SizedBox(height: 12),
-        const _StepRow(index: '2', text: '点进分类，把各平台视频的分享链接粘贴进来'),
+        const _StepRow(index: '2', text: '点进分类，把从各 App 复制的链接粘贴进来'),
         const SizedBox(height: 12),
-        const _StepRow(index: '3', text: '以后点卡片看备注，点「去 xx 看」直达原视频'),
+        const _StepRow(index: '3', text: '以后点卡片看备注，点「去 xx 看」直达对应 App'),
         const SizedBox(height: 28),
         Center(
           child: FilledButton.icon(

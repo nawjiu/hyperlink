@@ -3,14 +3,14 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/video_item.dart';
 import 'video_platforms.dart';
 
-/// 打开视频的结果
+/// 打开链接的结果
 class LaunchOutcome {
-  /// 直接成功打开对应 App，不需要额外提示
+  /// 成功打开（可能是对应 App 的深链，也可能是系统把网页地址交给了对应 App），不需要提示
   const LaunchOutcome.success()
       : ok = true,
         message = null;
 
-  /// 降级打开成功（例如用浏览器打开），给用户一句提示
+  /// 降级打开成功，给用户一句提示
   const LaunchOutcome.fallback(this.message) : ok = true;
 
   /// 完全打不开
@@ -20,33 +20,35 @@ class LaunchOutcome {
   final String? message;
 }
 
-/// 打开收藏的视频：对应 App 直达 → 平台网页 → 最终地址 → 原始链接（浏览器）
+/// 打开收藏的链接，尽量直达对应 App：
+/// ① 平台 App 的 scheme 候选（逐个尝试）
+/// ② 平台网页版地址（ACTION_VIEW 发出：装了对应 App 且支持 App Links 时系统会直接用 App 打开）
+/// ③ 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
 class LauncherService {
   LauncherService._();
 
   static Future<LaunchOutcome> openVideo(VideoItem video) async {
-    final id = video.videoId;
     final platform = video.platform;
 
-    // ① 对应 App 的 scheme，直接进这个视频
-    final appUrl = VideoPlatforms.appLink(platform, id);
-    if (appUrl != null && await _tryLaunch(appUrl)) {
+    // ① 对应 App 的深链，可能有多个候选（比如 B 站先试 av 号再试 BV 号）
+    for (final url in VideoPlatforms.appLinks(platform, video.videoId, appId: video.appId)) {
+      if (await _tryLaunch(url)) {
+        return const LaunchOutcome.success();
+      }
+    }
+
+    // ② 平台网页版（系统路由：对应 App 优先，其次浏览器）
+    final webUrl = VideoPlatforms.webLink(platform, video.videoId);
+    if (webUrl != null && await _tryLaunch(webUrl)) {
       return const LaunchOutcome.success();
     }
 
-    // ② 平台网页版（装了对应 App 时，系统一般也会用 App 打开）
-    final webUrl = VideoPlatforms.webLink(platform, id);
-    if (webUrl != null && await _tryLaunch(webUrl)) {
-      return LaunchOutcome.fallback('已为你打开${VideoPlatforms.label(platform)}页面');
-    }
-
-    // ③ 短链解析后的最终地址，再不行用原始链接，交给浏览器/系统处理
-    final candidates = <String?>[video.resolvedUrl, video.rawLink];
-    for (final raw in candidates) {
+    // ③ 解析后的最终地址 / 原始链接
+    for (final raw in <String?>[video.resolvedUrl, video.rawLink]) {
       final url = _normalizeUrl(raw);
       if (url == null) continue;
       if (await _tryLaunch(url)) {
-        return const LaunchOutcome.fallback('已用浏览器打开，如果没跳到视频，可以在浏览器里继续打开');
+        return const LaunchOutcome.fallback('已打开链接；如果没跳到对应 App，可以在打开的页面里继续前往');
       }
     }
 

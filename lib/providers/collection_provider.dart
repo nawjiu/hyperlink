@@ -92,6 +92,16 @@ class CollectionProvider extends ChangeNotifier {
 
   Future<List<VideoItem>> allVideos() => _db.queryVideos();
 
+  /// 按分类 id 分组（导出勾选用）
+  Future<Map<int, List<VideoItem>>> videosGroupedByCategoryId() async {
+    final all = await _db.queryVideos();
+    final map = <int, List<VideoItem>>{};
+    for (final v in all) {
+      map.putIfAbsent(v.categoryId, () => <VideoItem>[]).add(v);
+    }
+    return map;
+  }
+
   // ------------------------------------------------------------ 视频增删改
 
   Future<int> addVideo({
@@ -100,6 +110,7 @@ class CollectionProvider extends ChangeNotifier {
     required String note,
     required String platform,
     String? videoId,
+    String? appId,
     required String rawLink,
     String? resolvedUrl,
   }) async {
@@ -111,6 +122,7 @@ class CollectionProvider extends ChangeNotifier {
         note: note.trim(),
         platform: platform,
         videoId: videoId,
+        appId: appId,
         rawLink: rawLink.trim(),
         resolvedUrl: resolvedUrl,
         createdAt: now,
@@ -128,6 +140,7 @@ class CollectionProvider extends ChangeNotifier {
     required String note,
     required String platform,
     String? videoId,
+    String? appId,
     required String rawLink,
     String? resolvedUrl,
   }) async {
@@ -139,6 +152,7 @@ class CollectionProvider extends ChangeNotifier {
         note: note.trim(),
         platform: platform,
         videoId: videoId,
+        appId: appId,
         rawLink: rawLink.trim(),
         resolvedUrl: resolvedUrl,
         createdAt: old.createdAt,
@@ -223,6 +237,7 @@ class CollectionProvider extends ChangeNotifier {
           'note': d.note.trim(),
           'platform': d.platform,
           'video_id': d.videoId,
+          'app_id': d.appId,
           'raw_link': d.rawLink.trim(),
           'resolved_url': d.resolvedUrl,
           'created_at': d.createdAt,
@@ -270,6 +285,7 @@ class CollectionProvider extends ChangeNotifier {
           'note': d.note.trim(),
           'platform': d.platform,
           'video_id': d.videoId,
+          'app_id': d.appId,
           'raw_link': d.rawLink.trim(),
           'resolved_url': d.resolvedUrl,
           'created_at': d.createdAt,

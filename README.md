@@ -1,49 +1,55 @@
-# 片单（Android）
+# Hyperlink（Android）
 
-通用型视频收藏：把各平台想看的视频，按分类收好，点一下直达原 App。
+通用链接收藏：视频、帖子、文章……各种链接按分类收好，点「去 xx 看」尽量直达对应 App。
 
-- **不限平台**：抖音、B 站、快手、小红书、微信视频号、YouTube 的分享文字 / 链接都能存，其他平台的普通网页链接也能存
-- **按分类收纳**：首页是分类列表，点进去就是该分类下的视频；分类可新建、重命名、删除
-- **添加视频**：粘贴分享文字或网址 → 自动识别平台（短链会联网跟跳转）→ 填标题 → 备注选填 → 保存
-- **备注**：列表卡片默认只显示一行备注，点整张卡片展开看全部，再点收起
-- **去 xx 看**：点卡片右侧的「去抖音看 / 去B站看 / …」直接跳到对应 App 里的那个视频；识别不出视频号时退回平台网页，再不行用浏览器打开原链接
+- **不限于视频**：抖音、B 站、快手、小红书、微信视频号、YouTube、知乎、微博，以及任意网页、帖子、文章地址
+- **按分类收纳**：首页是分类列表，点进去就是该分类下的收藏；分类可新建、重命名、删除
+- **添加**：粘贴分享文字或网址 → 自动识别平台与内容 id（短链会联网跟跳转）→ 填标题 → 备注选填 → 保存
+- **备注**：卡片默认只显示一行备注，点整张卡片展开看全部，再点收起
+- **点开直达 App**：点卡片右侧的「去抖音看 / 去B站看 / 去知乎看 / 打开链接…」，按下面顺序逐级尝试：
+  1. 平台 App 的深链 scheme（可能有多个候选，逐个试）
+  2. 平台网页版地址（用 ACTION_VIEW 发出：装了对应 App 且系统认可 App Links 时会直接用 App 打开）
+  3. 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
 - **搜索**：分类内搜标题 + 备注；首页可跨全部分类搜
 - **导入导出**：
-  - 导出全部，或勾选部分分类导出为 `.json`
-  - 导入支持「全部导入 / 部分导入 / 完整覆盖」
-  - 全部导入 / 部分导入时，可以给文件里的每个分类单独选择：**合并到现有分类** 或 **按文件里的名字新建分类**
-  - 合并时自动去重：目标分类里已有「相同标题 + 相同链接」的视频会跳过
-  - 兼容旧版「菜谱本」的备份文件（会导入到「旧版备份」分类）
+  - 导出：全部导出；或**两级勾选**——勾整个分类、展开分类只勾其中几条链接、右上角一键全选
+  - 导入：全部导入 / 部分导入 / 完整覆盖；合并类导入先选每个分类**合并到现有分类**还是**按原名新建分类**；部分导入同样是两级勾选 + 全选；按「目标分类 + 标题 + 链接」自动去重
+  - 兼容旧版「菜谱本」「片单」的备份（归到「旧版备份」等原分类）
+- **体积**：CI 按 ABI 拆分 APK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）+ Dart 混淆，单个安装包约为通用包的一半
 
-> 数据全部保存在手机本地 SQLite 里，不需要注册、不需要服务器。App 只存「标题 + 备注 + 链接」，不下载视频本身。
+> 数据全部保存在手机本地 SQLite 里，不需要注册、不需要服务器。App 只存「标题 + 备注 + 链接」，不下载内容本身。
 
 ## 下载安装
 
-到本仓库的 [Releases](../../releases) 页面，下载最新版本里的 `piandan-vX.Y.Z.apk`，传到安卓手机上点击安装（首次需要允许「安装未知来源应用」）。
+到本仓库的 [Releases](../../releases) 页面，下载最新版本里的 `hyperlink-vX.Y.Z-arm64-v8a.apk`（近几年手机都选这个；老 32 位手机选 `armeabi-v7a`；模拟器选 `x86_64`），装一个就行。包名与旧版「片单」相同，可以直接覆盖安装、数据保留。
 
 ## 技术栈
 
 | 部分 | 选型 |
 |---|---|
 | 框架 | Flutter（一套代码，当前只出 Android 包） |
-| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表） |
+| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v2 新增 `app_id` 列） |
 | 状态管理 | provider |
-| 链接解析 | `http` 手动跟随短链 302，按平台正则提取视频号 |
-| 打开视频 | `url_launcher`：对应 App scheme → 平台网页 → 跳转后地址 → 原始链接 |
+| 链接解析 | `http` 手动跟随短链 302，按平台正则提取内容 id；B 站额外用公开接口把 BV 号换成 av 号 |
+| 打开链接 | `url_launcher`：App scheme 候选 → 平台网页 → 跳转后地址 → 原始链接 |
 | 导出 / 分享 | `path_provider` + `share_plus`（调系统分享面板） |
 | 选择文件 | `file_picker` |
 
 ## 支持的平台跳转
 
-| 平台 | 识别的视频号 | App 直达 | 网页兜底 |
+| 平台 | 识别的 id | App 深链 | 网页 / 兜底 |
 |---|---|---|---|
-| 抖音 | 数字 aweme id（`/video/{id}`、`modal_id=`） | `snssdk1128://aweme/detail/{id}` | `douyin.com/video/{id}` |
-| B 站 | `BV` 号 / `av` 号（`b23.tv` 短链会跟跳转） | `bilibili://video/{id}` | `bilibili.com/video/{id}` |
-| 快手 | `/short-video/{id}` | — | `kuaishou.com/short-video/{id}` |
-| 小红书 | 24 位笔记 id（`xhslink.com` 短链会跟跳转） | — | `xiaohongshu.com/explore/{id}` |
-| 视频号 | — | — | 用浏览器打开原链接（由系统唤起微信） |
+| 抖音 | 数字 aweme id | `snssdk1128://aweme/detail/{id}` | `douyin.com/video/{id}` |
+| B 站 | `BV` 号 / `av` 号（`b23.tv` 跟跳转），并联网换 av 数字号 | `bilibili://video/{aid}` → `bilibili://video/{bvid}` | `bilibili.com/video/{id}` |
+| 快手 | `/short-video/{id}` | `kwai://work/{id}` | `kuaishou.com/short-video/{id}` |
+| 小红书 | 24 位笔记 id（`xhslink.com` 跟跳转） | `xhsdiscover://item/{id}` → `xhsdiscover://noteDetail/{id}` | `xiaohongshu.com/explore/{id}` |
+| 视频号 | — | — | 原链接用系统 / 浏览器打开（由系统唤起微信） |
 | YouTube | 11 位视频 id | `vnd.youtube://{id}` | `youtube.com/watch?v={id}` |
-| 其他网页 | — | — | 浏览器打开 |
+| 知乎 | `question:xx` / `answer:xx` / `article:xx` | `zhihu://questions|answers|articles/{id}` | 原链接交给系统（知乎 App Links） |
+| 微博 | — | — | 原链接交给系统（微博 App Links） |
+| 其他网页 | — | — | 原链接交给系统，没有对应 App 时用浏览器 |
+
+> 各 App 的 scheme 可能随版本调整：深链打不开时会自动退到下一级，不会卡住。
 
 ## 目录结构
 
@@ -52,61 +58,62 @@ lib/
   main.dart                      入口 + 主题
   app_style.dart                 配色 / 分类卡片调色板
   models/
-    category.dart                分类模型
-    video_item.dart              视频模型 + 导入草稿 + 去重键
-  providers/collection_provider.dart  分类 / 视频的状态与增删改、导入导出逻辑
+    category.dart                分类模型（VideoCategory）
+    video_item.dart              收藏模型 + 导入草稿 + 去重键
+  providers/collection_provider.dart  分类 / 链接的状态与增删改、导入导出逻辑
   services/
-    database_helper.dart         SQLite 封装
-    video_platforms.dart         各平台识别规则、视频号提取、短链解析、跳转地址
-    launcher_service.dart        打开视频（App → 网页 → 原始链接）
-    backup_service.dart          备份 .json 编码 / 解码（兼容旧版菜谱本备份）
+    database_helper.dart         SQLite 封装（db v2）
+    video_platforms.dart         平台识别、内容 id 提取、短链解析、App 深链候选、B 站 aid 查询
+    launcher_service.dart        打开链接（App 深链 → 平台网页 → 兜底）
+    backup_service.dart          备份 .json 编码 / 解码（兼容旧版）
   pages/
     categories_page.dart         首页：分类列表 + 全局搜索 + 「导入导出」文字按钮
-    category_videos_page.dart    分类内视频列表
-    video_edit_page.dart         添加 / 编辑视频（链接、标题、备注、所属分类）
+    category_videos_page.dart    分类内收藏列表
+    video_edit_page.dart         添加 / 编辑（链接、标题、备注、所属分类）
     data_page.dart               导入导出
-    export_pick_page.dart        部分导出：勾选分类
+    export_pick_page.dart        导出两级勾选（分类 / 具体链接 / 全选）
     import_mapping_page.dart     导入分类映射：合并到现有分类 / 按原名新建
-    import_pick_page.dart        部分导入：勾选视频
+    import_pick_page.dart        部分导入两级勾选（分类 / 具体链接 / 全选）
   widgets/
-    video_card.dart              视频卡片（点卡片展开备注，点按钮跳转）
+    video_card.dart              收藏卡片（点卡片展开备注，点按钮跳转）
     action_tile.dart             底部菜单小组件
 tool/
-  patch_android.py               CI 里给生成的 AndroidManifest 打补丁
-  make_icon.py                   生成 assets/icon/icon.png（需要 Pillow）
-.github/workflows/android.yml    打 tag 自动云编译 APK 并发布 Release
+  patch_android.py               CI 里给生成的 AndroidManifest 打补丁（应用名 Hyperlink、权限、queries）
+  make_icon.py                   生成 assets/icon/icon.png（链环图标，需要 Pillow）
+.github/workflows/android.yml    打 tag 自动云编译 APK（按 ABI 拆分）并发布 Release
 ```
 
-`android/` 目录不入库：CI 每次用当前 Flutter 稳定版模板 `flutter create --platforms=android` 现生成，再打补丁，避免 Gradle / AGP 版本写死。
+`android/` 目录不入库：CI 每次用当前 Flutter 稳定版模板 `flutter create --platforms=android --org com.piandan --project-name piandan` 现生成，再打补丁。保持 `com.piandan.piandan` 包名是为了让 Hyperlink 能覆盖安装旧版「片单」。
 
 ## 发一个新版本
 
 ```bash
-git tag v2.0.1
-git push origin v2.0.1
+git tag v3.0.1
+git push origin v3.0.1
 ```
 
-GitHub Actions 会自动：生成 android 工程 → 打补丁 → 生成图标 → `flutter build apk --release` → 上传构建产物 → 创建同名 Release 并附上 `piandan-v2.0.1.apk`。
+GitHub Actions 会自动：生成 android 工程 → 打补丁 → 生成图标 → `flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols` → 上传构建产物 → 创建同名 Release 并附上三个架构的 APK。
 
 ## 备份文件格式（.json，format 2）
 
 ```json
 {
-  "app": "piandan",
+  "app": "hyperlink",
   "format": 2,
-  "exportedAt": "2026-12-22T12:00:00.000Z",
+  "exportedAt": "2026-12-22T13:00:00.000Z",
   "categoryCount": 1,
   "count": 1,
   "categories": [
     {
-      "name": "做菜",
+      "name": "好帖",
       "videos": [
         {
-          "title": "番茄炒蛋",
-          "note": "先炒蛋再炒番茄，最后放糖",
-          "platform": "douyin",
-          "videoId": "7123456789012345678",
-          "rawLink": "https://v.douyin.com/xxxxx/",
+          "title": "这个帖子讲得很清楚",
+          "note": "第 3 段有清单",
+          "platform": "zhihu",
+          "videoId": "answer:123456",
+          "appId": null,
+          "rawLink": "https://www.zhihu.com/question/123/answer/456",
           "resolvedUrl": null,
           "createdAt": 1766400000000
         }
@@ -116,13 +123,13 @@ GitHub Actions 会自动：生成 android 工程 → 打补丁 → 生成图标 
 }
 ```
 
-- 旧版「菜谱本」备份（顶层 `recipes` 数组）也能导入，归到「旧版备份」分类
-- 也接受「直接是视频对象数组」的简化格式，可用 `category` 字段指定分类名
+- 旧版「菜谱本」（顶层 `recipes`）和「片单」（`categories`）备份都能直接导入
+- 也接受「纯对象数组」的简化格式，可用 `category` 字段指定分类名
 - 去重规则：**目标分类 + 标题 + 链接** 都相同才算重复
 
 ## 已知边界
 
-1. 只存标题、备注、链接，视频能不能看取决于原平台。
-2. 分享文字格式会变：识别失败时仍可保存（点开用浏览器兜底）；一个链接都找不出来时不让保存。
-3. 微信视频号没有公开的 App 直达 scheme，统一走浏览器打开原链接。
+1. 只存标题、备注、链接，内容能否打开取决于原平台。
+2. 分享文字格式会变：识别不出内容 id 也能保存（走平台网页或原链接）；一个链接都找不出来时不让保存。
+3. 微信视频号、微博没有稳定的内容级深链，统一把原链接交给系统（对应 App 注册了 App Links 时会用 App 打开，否则用浏览器）。
 4. Android 11+ 需要 `<queries>` 声明（`tool/patch_android.py` 已处理）才能探测各 App scheme 和浏览器。
