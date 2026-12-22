@@ -713,7 +713,9 @@ class VideoPlatforms {
     }
   }
 
-  /// 过滤探针带回来的地址：只要 App 专属 scheme 或 intent://，排除 http(s) / 支付 / 空壳
+  /// 过滤探针带回来的地址：只保留 App 专属 scheme 或 intent://，排除 http(s) 和支付/系统类 scheme。
+  /// 注意：探针抓到的是页面**实际触发**的跳转，可信度高，不再用静态提取那套严格的 payload 校验
+  /// （之前 `bytedance://...` 就因为结尾带 `/` 或空查询被误丢，导致 keep:0）。
   static String? _normalizeProbeLink(String raw) {
     var v = raw.trim();
     if (v.length < 5 || v.length > 800) return null;
@@ -727,8 +729,13 @@ class VideoPlatforms {
     if (idx <= 0) return null;
     final scheme = v.substring(0, idx).toLowerCase();
     if (_reservedSchemes.contains(scheme) || scheme.length < 3) return null;
-    if (!_hasAppLinkPayload(v)) return null;
-    return v;
+    var tail = v.substring(idx + 3);
+    // 去掉从 JS 源码里截到的尾随标点（如 `;`、`,`），但保留路径/参数本身
+    while (tail.isNotEmpty && ';,.'.contains(tail[tail.length - 1])) {
+      tail = tail.substring(0, tail.length - 1);
+    }
+    if (tail.isEmpty) return null;
+    return '${v.substring(0, idx)}://$tail';
   }
 
   /// 规则外的普通网页：抓一次页面，按多种规则找"唤起 App"的线索，返回所有候选（已去重、按可信度排序）。

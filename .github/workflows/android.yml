@@ -111,16 +111,12 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.9.0）
-            - **探针点击与捕获加强**：点击范围扩到文字/alt/class/id 匹配（打开/前往/APP/客户端/应用/立即打开、openapp 等），
-              最多 10 个元素、三轮点击（1.6s / 2.9s / 4.1s）；同时扫描/点击同源 iframe 内的元素；
-              MutationObserver + window.open + location.assign/replace 的挂钩继续保留；总时长延长到 20s
-            - **系统解析 `resolve` 加强并返回明细**：同时用「带 BROWSABLE / 不带 category / DEFAULT+BROWSABLE」三种查询，
-              返回 `{packages, allCount, browsers, error}`，避免只查一种写法时漏掉 App
-            - **诊断信息更细（仍不含链接原文）**：`sys=0(all:12,br:12)` 能看出系统到底返回了几个应用、几个是浏览器；
-              探针会带 `raw:https:30,abc:2`（抓到的 scheme 分布）、`lbl:打开APP`（点到了什么按钮的文字）、
-              `fr:0`（iframe 数量）、`keep:0`（过滤后保留几条）
-            - 其余同 v3.8.0（queries 修复、3xx 跳 scheme、多条候选选择、京东等内置规则、固定签名）
+            ### 本版内容（v3.9.1）
+            - **修复探针抓到的 App scheme 被误过滤**：上一版诊断显示探针已经抓到 `bytedance://…`（点击「打开抖省省App」触发），
+              但旧过滤逻辑要求「非空 query 必须带 =」等严格条件，把它错误丢弃（`raw:bytedance:1` 却 `keep:0`）。
+              现在探针抓到的非 http/非支付类 scheme 直接放行，不再套用静态提取的严格校验
+            - **点击规则去掉「立即体验 / 下载客户端 / download app」**：不再点下载类、体验类按钮，避免探针点进下载页
+            - 其余同 v3.9.0：系统 App Links 三种查询、WebView 探针（iframe / 多轮点击 / 20 秒）、复制诊断（不含链接原文）
 
             > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
           files: dist/*.apk
