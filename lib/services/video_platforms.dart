@@ -986,7 +986,7 @@ class VideoPlatforms {
   }
 
   /// 从页面 HTML 里解析所有可用的 App 跳转候选（最多 8 条，按可信度排序、按 url 去重）
-  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri, [List<String> systemPackages = const <String, String>{}, Map<String, String> systemLabels = const <String, String>[]]) {
+  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri, [List<String> systemPackages = const <String>[], Map<String, String> systemLabels = const <String, String>{}]) {
     final out = <AppLinkCandidate>[];
     final seen = <String>{};
     String? metaPackage;
