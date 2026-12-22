@@ -11,14 +11,14 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String _dbName = 'piandan.db';
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
   static const String _catTable = 'categories';
   static const String _videoTable = 'videos';
 
   /// 查视频时统一联表带上分类名
   static const String _videoSelect = '''
     SELECT v.id, v.category_id, c.name AS category_name, v.title, v.note, v.platform,
-           v.video_id, v.app_id, v.app_link, v.app_package, v.raw_link, v.resolved_url, v.created_at, v.updated_at
+           v.video_id, v.app_id, v.app_link, v.app_package, v.app_label, v.raw_link, v.resolved_url, v.created_at, v.updated_at
     FROM videos v
     JOIN categories c ON c.id = v.category_id
   ''';
@@ -55,6 +55,7 @@ class DatabaseHelper {
             app_id TEXT,
             app_link TEXT,
             app_package TEXT,
+            app_label TEXT,
             raw_link TEXT NOT NULL,
             resolved_url TEXT,
             created_at INTEGER NOT NULL,
@@ -85,6 +86,14 @@ class DatabaseHelper {
           // v3.1.0 新增：规则外网页挖到的目标 App 包名
           try {
             await db.execute('ALTER TABLE $_videoTable ADD COLUMN app_package TEXT');
+          } catch (_) {
+            // 列已存在等情况直接忽略
+          }
+        }
+        if (oldVersion < 5) {
+          // v3.10.0 新增：目标 App 显示名（卡片上「去抖省省看」之类）
+          try {
+            await db.execute('ALTER TABLE $_videoTable ADD COLUMN app_label TEXT');
           } catch (_) {
             // 列已存在等情况直接忽略
           }

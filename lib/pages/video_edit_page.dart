@@ -95,6 +95,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         appId: video.appId,
         appLink: video.appLink,
         appPackage: video.appPackage,
+        appLabel: video.appLabel,
         resolvedUrl: video.resolvedUrl,
         rawUrl: video.rawLink,
       );
@@ -174,6 +175,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
       appId: result.appId,
       appLink: candidates.first.url,
       appPackage: candidates.first.package,
+      appLabel: candidates.first.label,
       resolvedUrl: result.resolvedUrl,
       rawUrl: result.rawUrl,
     );
@@ -192,6 +194,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         appId: cur.appId,
         appLink: chosen.url,
         appPackage: chosen.package,
+        appLabel: chosen.label,
         resolvedUrl: cur.resolvedUrl,
         rawUrl: cur.rawUrl,
       );
@@ -541,6 +544,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           appId: parsed.appId,
           appLink: parsed.appLink,
           appPackage: parsed.appPackage,
+          appLabel: parsed.appLabel,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -556,6 +560,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           appId: parsed.appId,
           appLink: parsed.appLink,
           appPackage: parsed.appPackage,
+          appLabel: parsed.appLabel,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -680,9 +685,11 @@ class _VideoEditPageState extends State<VideoEditPage> {
 
     if (parsed.hasAppLink) {
       final pkg = parsed.appPackage;
+      final appName = (parsed.appLabel ?? '').trim();
+      final nameTip = appName.isNotEmpty ? '$appName' : '对应 App';
       final pkgTip = (pkg != null && pkg.isNotEmpty) ? '（包名 $pkg）' : '';
       final text = parsed.platform == VideoPlatforms.generic
-          ? '已识别到 App 跳转地址，点开优先直达对应 App$pkgTip\n${parsed.appLink}'
+          ? '已识别到 App 跳转地址：$nameTip$pkgTip，点开直接进$nameTip\n${parsed.appLink}'
           : '已识别：${parsed.label} · 已获取 App 直达链接，点开直接进${parsed.label}\n${parsed.appLink}';
       return _banner(
         AppColors.greenSoft,

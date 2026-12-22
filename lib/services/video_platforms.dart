@@ -11,6 +11,7 @@ class ParsedVideoLink {
     this.appId,
     this.appLink,
     this.appPackage,
+    this.appLabel,
     this.resolvedUrl,
     this.rawUrl,
   });
@@ -29,6 +30,9 @@ class ParsedVideoLink {
 
   /// 与 appLink 配套的目标 App 包名（规则外网页从页面里挖出来的，或 al:android:package）
   final String? appPackage;
+
+  /// 目标 App 的显示名（从系统已安装应用里查到的应用名称，如「抖省省」）
+  final String? appLabel;
 
   /// 短链跟随跳转后的最终地址
   final String? resolvedUrl;
@@ -58,13 +62,16 @@ class PageAppLink {
 
 /// 一条候选的 App 跳转地址（不同的识别规则挖出来的，用户在添加页里选一个用）
 class AppLinkCandidate {
-  const AppLinkCandidate({required this.url, this.package, required this.source});
+  const AppLinkCandidate({required this.url, this.package, this.label, required this.source});
 
   /// App 直达链接或 intent:// 地址
   final String url;
 
   /// 目标 App 包名（有就带着，打开时点名启动）
   final String? package;
+
+  /// 目标 App 的显示名（系统应用名，如「抖省省」；拿不到为空）
+  final String? label;
 
   /// 这条地址的来源说明（展示给用户看，方便判断选哪条）
   final String source;
@@ -647,11 +654,14 @@ class VideoPlatforms {
 
   /// 问系统：这个网址在手机上能被哪些「非浏览器」App 打开，同时返回系统原始计数（诊断用）。
   /// 浏览器里那句「在 App 中打开 / 用其他应用打开」靠的就是 Android 的 App Links 匹配，这里走同一套机制拿包名。
-  static Future<({List<String> packages, Map<String, String> labels, String diag})> _resolveSystemAppsInfo(String url) async {
+  static Future<({List<String> packages, Map<String, String> labels, List<String> nameMatches, String diag})> _resolveSystemAppsInfo(String url, {String hint = ''}) async {
     try {
-      final res = await _launcherChannel.invokeMethod<Map<Object?, Object?>>('resolve', <String, Object?>{'url': url});
+      final res = await _launcherChannel.invokeMethod<Map<Object?, Object?>>('resolve', <String, Object?>{
+        'url': url,
+        if (hint.isNotEmpty) 'hint': hint,
+      });
       if (res == null) {
-        return (packages: const <String>[], labels: const <String, String>{}, diag: 'null');
+        return (packages: const <String>[], labels: const <String, String>{}, nameMatches: const <String>[], diag: 'null');
       }
       final raw = res['packages'];
       var packages = const <String>[];
@@ -665,19 +675,26 @@ class VideoPlatforms {
           if (k is String && v is String && v.isNotEmpty) labels[k] = v;
         });
       }
+      final nameMatches = <String>[];
+      final rawMatches = res['nameMatches'];
+      if (rawMatches is List) {
+        for (final m in rawMatches) {
+          if (m is String && m.isNotEmpty) nameMatches.add(m);
+        }
+      }
       final diag = 'all:${res['allCount'] ?? '?'},br:${res['browsers'] ?? '?'}${res['error'] != null ? ',err:${res['error']}' : ''}';
-      return (packages: packages, labels: labels, diag: diag);
+      return (packages: packages, labels: labels, nameMatches: nameMatches, diag: diag);
     } catch (e) {
-      return (packages: const <String>[], labels: const <String, String>{}, diag: 'err:${e.runtimeType}');
+      return (packages: const <String>[], labels: const <String, String>{}, nameMatches: const <String>[], diag: 'err:${e.runtimeType}');
     }
   }
 
   static Future<List<String>> _resolveSystemApps(String url) async => (await _resolveSystemAppsInfo(url)).packages.take(3).toList(growable: false);
 
-  static List<AppLinkCandidate> _systemCandidates(String url, List<String> packages) {
+  static List<AppLinkCandidate> _systemCandidates(String url, List<String> packages, [Map<String, String> labels = const <String, String>{}]) {
     return <AppLinkCandidate>[
       for (final pkg in packages)
-        AppLinkCandidate(url: url, package: pkg, source: '手机里已安装的 App 可打开该网址（系统匹配）'),
+        AppLinkCandidate(url: url, package: pkg, label: labels[pkg], source: '手机里已安装的 App 可打开该网址（系统匹配）'),
     ];
   }
 
@@ -774,7 +791,7 @@ class VideoPlatforms {
       diag.add('sys=${systemPackages.length}(${sysInfo.diag})${systemPackages.isEmpty ? '' : '[${systemPackages.join(',')}]'}');
 
       if (page == null) {
-        var fallback = _systemCandidates(finalUri, systemPackages);
+        var fallback = _systemCandidates(finalUri, systemPackages, sysInfo.labels);
         var clickedLabel = '';
         if (fallback.isEmpty) {
           final probe = await _probePageWithWebView(finalUri);
@@ -794,7 +811,7 @@ class VideoPlatforms {
         return checked.list;
       }
 
-      var list = _parsePageAppLinks(page.html, finalUri, systemPackages);
+      var list = _parsePageAppLinks(page.html, finalUri, systemPackages, sysInfo.labels);
       diag.add('static=${list.length}');
 
       // 页面 HTML 里线索不够时，再扫页面引用的外部 JS（很多单页应用的深链拼在脚本文件里）
@@ -808,7 +825,7 @@ class VideoPlatforms {
       if (list.isEmpty) {
         final retry = await _fetchHtml(client, url, userAgent: _wechatUa).timeout(const Duration(seconds: 10));
         if (retry != null && retry.html.isNotEmpty) {
-          list = _parsePageAppLinks(retry.html, retry.finalUri, systemPackages);
+          list = _parsePageAppLinks(retry.html, retry.finalUri, systemPackages, sysInfo.labels);
           if (list.length < 3) {
             final fromScripts = await _scanExternalScripts(client, retry.html, retry.finalUri);
             list = _mergeCandidates(list, fromScripts, max: 8);
@@ -857,7 +874,7 @@ class VideoPlatforms {
   }
 
   /// 给没有包名的 scheme 候选问系统要能处理它的已安装 App：
-  /// - 有 → 补上包名（点击文字里出现某个 App 名称时优先选它），打开时点名启动，避免多个 App 抢同一个 scheme；
+  /// - 有 → 补上包名和 App 名称（点击文字里出现某个 App 名称时优先选它），打开时点名启动，避免多个 App 抢同一个 scheme；
   /// - 没有 → 说明手机里没有 App 能打开这个 scheme，丢弃该候选并标记 droppedUnopenable。
   static Future<({List<AppLinkCandidate> list, bool droppedUnopenable})> _verifyAndAttachPackages(
     List<AppLinkCandidate> list,
@@ -870,7 +887,7 @@ class VideoPlatforms {
     for (final c in list) {
       final isWeb = c.url.startsWith('http://') || c.url.startsWith('https://');
       if (c.package == null && !isWeb) {
-        final info = await _resolveSystemAppsInfo(c.url);
+        final info = await _resolveSystemAppsInfo(c.url, hint: clickedLabel);
         if (info.packages.isNotEmpty) {
           var chosen = info.packages.first;
           if (clickedLower.isNotEmpty) {
@@ -882,10 +899,14 @@ class VideoPlatforms {
               }
             }
           }
-          out.add(AppLinkCandidate(url: c.url, package: chosen, source: c.source));
+          out.add(AppLinkCandidate(url: c.url, package: chosen, label: info.labels[chosen], source: c.source));
           continue;
         }
         dropped = true;
+        final uri = Uri.tryParse(c.url);
+        final host = uri?.host ?? '';
+        final safe = '${c.url.substring(0, c.url.indexOf('://') + 3)}$host';
+        diag.add('drop=$safe(len:${c.url.length})${info.nameMatches.isEmpty ? '' : ',installed:${info.nameMatches.join('/')}'}');
         continue;
       }
       out.add(c);
@@ -965,19 +986,19 @@ class VideoPlatforms {
   }
 
   /// 从页面 HTML 里解析所有可用的 App 跳转候选（最多 8 条，按可信度排序、按 url 去重）
-  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri, [List<String> systemPackages = const <String>[]]) {
+  static List<AppLinkCandidate> _parsePageAppLinks(String html, String baseUri, [List<String> systemPackages = const <String, String>{}, Map<String, String> systemLabels = const <String, String>[]]) {
     final out = <AppLinkCandidate>[];
     final seen = <String>{};
     String? metaPackage;
 
-    void add(String url, String? pkg, String source) {
+    void add(String url, String? pkg, String source, {String? label}) {
       if (out.length >= 8) return;
       final u = url.trim();
       if (u.isEmpty || u.length > 800) return;
       final pkgFinal = _sanitizePackage(pkg) ?? metaPackage;
       final key = '${u.toLowerCase()}|${pkgFinal?.toLowerCase() ?? ''}';
       if (!seen.add(key)) return;
-      out.add(AppLinkCandidate(url: u, package: pkgFinal, source: source));
+      out.add(AppLinkCandidate(url: u, package: pkgFinal, label: label, source: source));
     }
 
     // 1) <meta> 标签：al:android:url / al:android:package / http-equiv=refresh
@@ -1042,7 +1063,7 @@ class VideoPlatforms {
     //      （浏览器里的「在 App 中打开」按钮用的就是这套机制，所以不依赖页面里有没有写 scheme）
     if ((baseUri.startsWith('http://') || baseUri.startsWith('https://')) && systemPackages.isNotEmpty) {
       for (final pkg in systemPackages) {
-        add(baseUri, pkg, '手机里已安装的 App 可打开该网址（系统匹配）');
+        add(baseUri, pkg, '手机里已安装的 App 可打开该网址（系统匹配）', label: systemLabels[pkg]);
       }
     }
 

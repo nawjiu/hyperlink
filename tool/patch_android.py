@@ -117,7 +117,17 @@ class MainActivity : FlutterActivity() {
             p.contains("firefox") || p == "com.tencent.mtt" || p == "com.ucmobile"
     }
 
-    private fun resolveDetailed(url: String): Map<String, Any?> {
+    private fun extractHintTokens(hint: String): List<String> {
+        val stop = listOf("打开", "立即", "前往", "登录", "注册", "下载", "体验", "客户端", "应用", "官方", "网页", "一键", "快速", "安全", "去", "在", "中", "内", "看", "版", "端", "app", "App", "APP", "the", "open", "in", "to", "or", "and")
+        var s = hint
+        for (w in stop) s = s.replace(w, " ")
+        return s.split(Regex("[^A-Za-z0-9\\u4e00-\\u9fa5]+"))
+            .map { it.trim() }
+            .filter { it.length in 2..12 }
+            .distinct()
+    }
+
+    private fun resolveDetailed(url: String, hint: String?): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         val apps = LinkedHashSet<String>()
         val browsers = LinkedHashSet<String>()
@@ -154,6 +164,24 @@ class MainActivity : FlutterActivity() {
             out["labels"] = labels
             out["allCount"] = all.size
             out["browsers"] = browsers.size
+            // 诊断：没有 App 能处理该地址时，用按钮文字里的 App 名搜一下已安装应用，判断是不是"装了但 scheme 对不上"
+            if (apps.isEmpty() && !hint.isNullOrEmpty()) {
+                val tokens = extractHintTokens(hint)
+                if (tokens.isNotEmpty()) {
+                    val matches = ArrayList<String>()
+                    try {
+                        for (ai in packageManager.getInstalledApplications(0)) {
+                            val label = packageManager.getApplicationLabel(ai).toString()
+                            if (tokens.any { label.contains(it, ignoreCase = true) }) {
+                                matches.add(ai.packageName + "(" + label + ")")
+                                if (matches.size >= 5) break
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                    out["nameMatches"] = matches
+                }
+            }
         } catch (e: Exception) {
             out["packages"] = emptyList<String>()
             out["allCount"] = 0
@@ -397,10 +425,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "resolve" -> {
                         val url = call.argument<String>("url")
+                        val hint = call.argument<String>("hint")
                         if (url.isNullOrEmpty()) {
-                            result.success(emptyList<String>())
+                            result.success(mapOf("packages" to emptyList<String>(), "labels" to emptyMap<String, String>(), "allCount" to 0, "browsers" to 0))
                         } else {
-                            result.success(resolveDetailed(url))
+                            result.success(resolveDetailed(url, hint))
                         }
                     }
                     "probe" -> {

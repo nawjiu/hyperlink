@@ -354,6 +354,7 @@ class _DataPageState extends State<DataPage> {
       appId: d.appId,
       appLink: d.appLink,
       appPackage: d.appPackage,
+      appLabel: d.appLabel,
       rawLink: d.rawLink,
       resolvedUrl: d.resolvedUrl,
       createdAt: d.createdAt,

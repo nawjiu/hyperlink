@@ -18,6 +18,7 @@ class VideoItem {
     this.appId,
     this.appLink,
     this.appPackage,
+    this.appLabel,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -51,6 +52,9 @@ class VideoItem {
   /// 与 appLink 配套的目标 App 包名（规则外网页从页面里挖到的）
   final String? appPackage;
 
+  /// 目标 App 显示名（系统应用名，如「抖省省」）；用来在卡片上显示「去抖省省看」
+  final String? appLabel;
+
   /// 从分享文字里抠出来的原始链接
   final String rawLink;
 
@@ -63,8 +67,19 @@ class VideoItem {
   bool get hasNote => note.trim().isNotEmpty;
   bool get hasVideoId => videoId != null && videoId!.isNotEmpty;
 
-  String get platformLabel => VideoPlatforms.label(platform);
-  String get actionLabel => VideoPlatforms.actionLabel(platform);
+  String get platformLabel {
+    final l = appLabel?.trim() ?? '';
+    if (platform == VideoPlatforms.generic && l.isNotEmpty) return l;
+    if (platform == VideoPlatforms.generic && appPackage != null && appPackage!.isNotEmpty) return 'App';
+    return VideoPlatforms.label(platform);
+  }
+
+  String get actionLabel {
+    final l = appLabel?.trim() ?? '';
+    if (platform == VideoPlatforms.generic && l.isNotEmpty) return '去${l}看';
+    if (platform == VideoPlatforms.generic && appLink != null && appLink!.isNotEmpty) return '打开 App';
+    return VideoPlatforms.actionLabel(platform);
+  }
 
   String get dedupeKey => buildVideoDedupeKey(categoryName, title, rawLink);
 
@@ -82,6 +97,7 @@ class VideoItem {
       appId: map['app_id'] as String?,
       appLink: map['app_link'] as String?,
       appPackage: map['app_package'] as String?,
+      appLabel: map['app_label'] as String?,
       rawLink: map['raw_link'] as String,
       resolvedUrl: map['resolved_url'] as String?,
       createdAt: map['created_at'] as int,
@@ -100,6 +116,7 @@ class VideoItem {
       'app_id': appId,
       'app_link': appLink,
       'app_package': appPackage,
+      'app_label': appLabel,
       'raw_link': rawLink,
       'resolved_url': resolvedUrl,
       'created_at': createdAt,
@@ -123,6 +140,7 @@ class VideoDraft {
     this.appId,
     this.appLink,
     this.appPackage,
+    this.appLabel,
     required this.rawLink,
     this.resolvedUrl,
     required this.createdAt,
@@ -136,12 +154,24 @@ class VideoDraft {
   final String? appId;
   final String? appLink;
   final String? appPackage;
+  final String? appLabel;
   final String rawLink;
   final String? resolvedUrl;
   final int createdAt;
 
-  String get platformLabel => VideoPlatforms.label(platform);
-  String get actionLabel => VideoPlatforms.actionLabel(platform);
+  String get platformLabel {
+    final l = appLabel?.trim() ?? '';
+    if (platform == VideoPlatforms.generic && l.isNotEmpty) return l;
+    if (platform == VideoPlatforms.generic && appPackage != null && appPackage!.isNotEmpty) return 'App';
+    return VideoPlatforms.label(platform);
+  }
+
+  String get actionLabel {
+    final l = appLabel?.trim() ?? '';
+    if (platform == VideoPlatforms.generic && l.isNotEmpty) return '去${l}看';
+    if (platform == VideoPlatforms.generic && appLink != null && appLink!.isNotEmpty) return '打开 App';
+    return VideoPlatforms.actionLabel(platform);
+  }
   String get dedupeKey => buildVideoDedupeKey(categoryName, title, rawLink);
   DateTime get createdTime => DateTime.fromMillisecondsSinceEpoch(createdAt);
 }
