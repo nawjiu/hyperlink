@@ -22,17 +22,21 @@
 
 ## 下载安装
 
-到本仓库的 [Releases](../../releases) 页面，下载最新版本里的 `hyperlink-vX.Y.Z-arm64-v8a.apk`（近几年手机都选这个；老 32 位手机选 `armeabi-v7a`；模拟器选 `x86_64`），装一个就行。包名与旧版「片单」相同，可以直接覆盖安装、数据保留。
+到本仓库的 [Releases](../../releases) 页面，下载最新版本里的 `hyperlink-vX.Y.Z-arm64-v8a.apk`（近几年手机都选这个；老 32 位手机选 `armeabi-v7a`；模拟器选 `x86_64`），装一个就行。包名与旧版「片单」相同。
+
+> **签名说明**：从 v3.1.0 起使用固定的发布密钥（存在仓库 Secrets，`tool/patch_android.py` 会改 Gradle 用 release 签名），之后的每个版本都可以直接覆盖安装、数据保留。
+> 更早的版本（≤ v3.0.2）用的是每次构建随机生成的调试签名，**从旧版升级到 v3.1.0 需要先卸载旧版再装一次**：先在旧版里「导入导出 → 全部导出」保存备份，卸载、装好 v3.1.0 后再导入恢复。
 
 ## 技术栈
 
 | 部分 | 选型 |
 |---|---|
 | 框架 | Flutter（一套代码，当前只出 Android 包） |
-| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v3：`app_id` 存 B 站 av 号、`app_link` 存添加时算好的 App 直达链接） |
+| 本地存储 | sqflite（SQLite：`categories` + `videos` 两张表，db v4：`app_id` 存 B 站 av 号、`app_link` 存 App 直达链接、`app_package` 存规则外网页挖到的目标包名） |
 | 状态管理 | provider |
 | 链接解析 | `http` 手动跟随短链 302，按平台正则提取内容 id；B 站额外用公开接口把 BV 号换成 av 号 |
-| 打开链接 | 内置原生通道 `hyperlink/launcher`（点名包名发 Intent）+ `url_launcher`（系统路由兜底） |
+| 打开链接 | 内置原生通道 `hyperlink/launcher`（点名包名发 `ACTION_VIEW`，也支持 `intent://`）+ `url_launcher`（系统路由兜底） |
+| 签名 | 固定发布密钥（PKCS12，`alias=hyperlink`），base64 与密码存在 GitHub Actions Secrets，CI 解码到 `android/app/hyperlink-release.p12` |
 | 导出 / 分享 | `path_provider` + `share_plus`（调系统分享面板） |
 | 选择文件 | `file_picker` |
 
@@ -79,7 +83,7 @@ lib/
     video_card.dart              收藏卡片（点卡片展开备注，点按钮跳转）
     action_tile.dart             底部菜单小组件
 tool/
-  patch_android.py               CI 里改 AndroidManifest（应用名 Hyperlink、权限、queries）并重写 MainActivity.kt（内置 launcher 原生通道）
+  patch_android.py               CI 里改 AndroidManifest（应用名 Hyperlink、权限、queries）、重写 MainActivity.kt（内置 launcher 原生通道）、改 build.gradle 使用 release 签名
   make_icon.py                   生成 assets/icon/icon.png（链环图标，需要 Pillow）
 .github/workflows/android.yml    打 tag 自动云编译 APK（按 ABI 拆分）并发布 Release
 ```
@@ -115,6 +119,7 @@ GitHub Actions 会自动：生成 android 工程 → 打补丁 → 生成图标 
           "videoId": "answer:456",
           "appId": null,
           "appLink": "zhihu://answers/456",
+          "appPackage": null,
           "rawLink": "https://www.zhihu.com/question/123/answer/456",
           "resolvedUrl": null,
           "createdAt": 1766400000000

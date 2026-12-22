@@ -57,7 +57,14 @@ class LauncherService {
     for (final link in VideoPlatforms.appLinks(platform, videoId, appId: appId)) {
       if (!appLinks.contains(link)) appLinks.add(link);
     }
-    final packages = VideoPlatforms.appPackages(platform);
+    final packages = <String>[];
+    final storedPackage = video.appPackage;
+    if (storedPackage != null && storedPackage.isNotEmpty) {
+      packages.add(storedPackage);
+    }
+    for (final pkg in VideoPlatforms.appPackages(platform)) {
+      if (!packages.contains(pkg)) packages.add(pkg);
+    }
 
     // ① 点名包名 + App 深链
     for (final pkg in packages) {

@@ -9,6 +9,7 @@ class ParsedVideoLink {
     this.videoId,
     this.appId,
     this.appLink,
+    this.appPackage,
     this.resolvedUrl,
     this.rawUrl,
   });
@@ -25,6 +26,9 @@ class ParsedVideoLink {
   /// 添加时就算好的 App 直达链接（如 `bilibili://video/123456`），保存后点开直接用它
   final String? appLink;
 
+  /// 与 appLink 配套的目标 App 包名（规则外网页从页面里挖出来的，或 al:android:package）
+  final String? appPackage;
+
   /// 短链跟随跳转后的最终地址
   final String? resolvedUrl;
 
@@ -37,6 +41,18 @@ class ParsedVideoLink {
 
   String get label => VideoPlatforms.label(platform);
   String get actionLabel => VideoPlatforms.actionLabel(platform);
+}
+
+
+/// 从普通网页 HTML 里找到的"唤起 App"线索
+class PageAppLink {
+  const PageAppLink({required this.appLink, this.appPackage});
+
+  /// App 直达链接（可能是 xxx://... 或 intent://...#Intent;...;end）
+  final String appLink;
+
+  /// 页面声明的目标 App 包名（al:android:package 或 intent 里的 package=），可能为空
+  final String? appPackage;
 }
 
 /// 各平台的识别规则、App 深链、网页地址。
@@ -417,6 +433,155 @@ class VideoPlatforms {
     } finally {
       client.close();
     }
+  }
+
+  // ------------------------------------------------------------------ 规则外网页：从页面里找 App 唤起线索
+
+  static const Set<String> _reservedSchemes = <String>{
+    'http', 'https', 'javascript', 'mailto', 'tel', 'sms', 'data', 'file', 'content', 'about',
+    'blob', 'ftp', 'ftps', 'ws', 'wss', 'intent', 'market', 'android', 'vnd', 'magnet', 'ed2k',
+    'thunder', 'urn', 'view-source',
+  };
+
+  /// 规则外的普通网页：抓一次页面，从 HTML 里找"唤起 App"的线索。
+  /// 依次看：al:android:url 元信息 → intent:// 地址 → meta refresh → 页面里的自定义 scheme 链接。
+  static Future<PageAppLink?> extractPageAppLink(String url) async {
+    final client = http.Client();
+    try {
+      final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
+      if (page == null) return null;
+      return _parsePageAppLink(page.html, page.finalUri);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  static Future<({String html, String finalUri})?> _fetchHtml(http.Client client, String url) async {
+    var current = Uri.tryParse(url.trim());
+    if (current == null || (current.scheme != 'http' && current.scheme != 'https')) return null;
+    for (var hop = 0; hop < 5; hop++) {
+      final request = http.Request('GET', current)
+        ..followRedirects = false
+        ..headers['User-Agent'] = _ua
+        ..headers['Accept'] = 'text/html,application/xhtml+xml,*/*';
+      final response = await client.send(request).timeout(const Duration(seconds: 8));
+      final location = response.headers['location'];
+      if (response.statusCode >= 300 && response.statusCode < 400 && location != null && location.isNotEmpty) {
+        try {
+          await response.stream.drain<void>().timeout(const Duration(seconds: 3));
+        } catch (_) {}
+        current = current.resolve(location);
+        continue;
+      }
+      if (response.statusCode != 200) {
+        try {
+          await response.stream.drain<void>().timeout(const Duration(seconds: 2));
+        } catch (_) {}
+        return null;
+      }
+      final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+      if (contentType.isNotEmpty && !contentType.contains('html') && !contentType.contains('text')) {
+        try {
+          await response.stream.drain<void>().timeout(const Duration(seconds: 2));
+        } catch (_) {}
+        return null;
+      }
+      // 只看前 200KB 就够了（meta / 内联脚本 / 唤起按钮都在头部区域）
+      final bytes = <int>[];
+      try {
+        await for (final chunk in response.stream.timeout(const Duration(seconds: 8))) {
+          bytes.addAll(chunk);
+          if (bytes.length >= 200 * 1024) break;
+        }
+      } catch (_) {
+        // 读一半超时也用已拿到的内容
+      }
+      if (bytes.isEmpty) return null;
+      return (html: utf8.decode(bytes, allowMalformed: true), finalUri: current.toString());
+    }
+    return null;
+  }
+
+  static PageAppLink? _parsePageAppLink(String html, String baseUri) {
+    // 1) <meta> 标签：al:android:url / al:android:package / http-equiv=refresh
+    String? metaAppUrl;
+    String? metaPackage;
+    String? metaRefreshUrl;
+    for (final m in RegExp(r'<meta\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final tag = m.group(0)!;
+      final attrs = <String, String>{};
+      for (final a in RegExp(r"""([a-zA-Z][\w:-]*)\s*=\s*["']([^"']*)["']""").allMatches(tag)) {
+        attrs[a.group(1)!.toLowerCase()] = a.group(2)!.trim();
+      }
+      final prop = (attrs['property'] ?? attrs['name'] ?? '').toLowerCase();
+      final content = attrs['content'] ?? '';
+      if (prop == 'al:android:url' && _isAppUrl(content)) {
+        metaAppUrl ??= _cleanHtmlEntities(content.trim());
+      }
+      if (prop == 'al:android:package') {
+        metaPackage ??= _sanitizePackage(content);
+      }
+      if ((attrs['http-equiv'] ?? '').toLowerCase() == 'refresh' && content.isNotEmpty) {
+        final rm = RegExp(r'url\s*=\s*([^;\s]+)', caseSensitive: false).firstMatch(content);
+        if (rm != null && _isAppUrl(rm.group(1)!)) {
+          metaRefreshUrl ??= _cleanHtmlEntities(rm.group(1)!);
+        }
+      }
+    }
+    if (metaAppUrl != null) {
+      return PageAppLink(appLink: metaAppUrl, appPackage: metaPackage);
+    }
+
+    // 2) intent://...#Intent;scheme=...;package=...;end
+    final intentMatch = RegExp(r"""intent://[^\s"'<>\\]+""", caseSensitive: false).firstMatch(html);
+    if (intentMatch != null) {
+      final intentUri = _cleanHtmlEntities(intentMatch.group(0)!);
+      if (intentUri.contains('#Intent;')) {
+        final pm = RegExp(r'[;?&]package=([A-Za-z0-9_.]+)').firstMatch(intentUri);
+        return PageAppLink(appLink: intentUri, appPackage: _sanitizePackage(pm?.group(1)));
+      }
+    }
+
+    // 3) meta refresh 里的自定义 scheme
+    if (metaRefreshUrl != null) return PageAppLink(appLink: metaRefreshUrl);
+
+    // 4) 页面里出现的自定义 scheme 链接（href="xxx://..." / location.href='xxx://...' / =xxx://...）
+    final schemeReg = RegExp(r"""["'=(]\s*([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://([^\s"'<>\\)]{2,300})""");
+    for (final m in schemeReg.allMatches(html)) {
+      final scheme = m.group(1)!.toLowerCase();
+      if (_reservedSchemes.contains(scheme)) continue;
+      if (scheme.length < 3) continue;
+      final candidate = _cleanHtmlEntities('$scheme://${m.group(2)!}');
+      if (candidate.length > 500) continue;
+      return PageAppLink(appLink: candidate);
+    }
+    return null;
+  }
+
+  static bool _isAppUrl(String value) {
+    final v = value.trim();
+    final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.\-]{1,24})://').firstMatch(v);
+    if (m == null || v.length > 500) return false;
+    return !_reservedSchemes.contains(m.group(1)!.toLowerCase());
+  }
+
+  static String? _sanitizePackage(String? value) {
+    if (value == null) return null;
+    final v = value.trim();
+    return RegExp(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$').hasMatch(v) ? v : null;
+  }
+
+  static String _cleanHtmlEntities(String input) {
+    return input
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#38;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#x2F;', '/')
+        .replaceAll('&#47;', '/')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
   }
 
   static String _clean(String url) {

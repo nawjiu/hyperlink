@@ -61,7 +61,7 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Hyperlink：自带一个极小的原生通道 hyperlink/launcher。
  * Dart 侧调用 open(url, package?) 时，用 ACTION_VIEW 发 Intent；传了 package 就 setPackage 点名目标 App，
- * 这样不依赖系统的可见性 / App Links 校验，也不会被浏览器截走。
+ * 也支持 intent:// 形式的地址（Intent.parseUri）。这样不依赖系统的可见性 / App Links 校验，也不会被浏览器截走。
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "hyperlink/launcher"
@@ -81,7 +81,11 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 try {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    val intent = if (url.startsWith("intent:")) {
+                        Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                    } else {
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    }
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     if (!pkg.isNullOrEmpty()) {
                         intent.setPackage(pkg)
@@ -137,11 +141,75 @@ def patch_main_activity() -> int:
     return 0
 
 
+def patch_gradle() -> int:
+    """把 release 构建改成用固定发布密钥签名（密码/别名从环境变量读，密钥文件由 CI 解密出来）。
+
+    模板默认是 signingConfigs.getByName("debug")，每次 CI 新机器生成的调试签名都不一样，
+    会导致新版覆盖安装时报"软件包与现有软件包存在冲突"。换成固定密钥后以后都能直接覆盖安装。
+    """
+    candidates = list(pathlib.Path("android/app").glob("build.gradle*"))
+    if not candidates:
+        print("找不到 android/app/build.gradle(.kts)", file=sys.stderr)
+        return 1
+    target = candidates[0]
+    text = target.read_text(encoding="utf-8")
+    original = text
+    kts = target.name.endswith(".kts")
+
+    if kts:
+        block = """    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("HYPERLINK_KEYSTORE_FILE") ?: "hyperlink-release.p12")
+            storePassword = System.getenv("HYPERLINK_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("HYPERLINK_KEY_ALIAS")
+            keyPassword = System.getenv("HYPERLINK_KEY_PASSWORD")
+        }
+    }
+"""
+        text, n = re.subn(
+            r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+            'signingConfig = signingConfigs.getByName("release")',
+            text, count=1, flags=re.IGNORECASE)
+    else:
+        block = """    signingConfigs {
+        release {
+            storeFile file(System.getenv("HYPERLINK_KEYSTORE_FILE") ?: "hyperlink-release.p12")
+            storePassword System.getenv("HYPERLINK_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("HYPERLINK_KEY_ALIAS")
+            keyPassword System.getenv("HYPERLINK_KEY_PASSWORD")
+        }
+    }
+"""
+        text, n = re.subn(
+            r'signingConfig\s+signingConfigs\.debug',
+            'signingConfig signingConfigs.release',
+            text, count=1)
+
+    if n == 0:
+        print("!! 没有在 build.gradle 里找到 release 的 debug 签名配置，模板可能变了：", file=sys.stderr)
+        print(original, file=sys.stderr)
+        return 1
+
+    m = re.search(r"\n([ \t]*)buildTypes\s*\{", text)
+    if not m:
+        print("!! 没有找到 buildTypes 块", file=sys.stderr)
+        print(original, file=sys.stderr)
+        return 1
+    text = text[:m.start() + 1] + block + "\n" + text[m.start() + 1:]
+
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"---- patched {target} (release signing) ----")
+    return 0
+
+
 def main() -> int:
     rc = patch_manifest()
     if rc != 0:
         return rc
-    return patch_main_activity()
+    rc = patch_main_activity()
+    if rc != 0:
+        return rc
+    return patch_gradle()
 
 
 if __name__ == "__main__":

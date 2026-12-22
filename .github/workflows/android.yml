@@ -39,8 +39,18 @@ jobs:
           rm -rf android
           cp -r /tmp/tpl/android ./android
 
-      - name: Patch AndroidManifest (app name, permissions, queries)
+      - name: Patch AndroidManifest / MainActivity / Gradle signing
         run: python3 tool/patch_android.py
+
+      # 固定发布签名密钥（保存在仓库 Secrets 里），这样每次构建签名一致，新版才能覆盖安装旧版
+      - name: Decode release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.HYPERLINK_KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_B64" ]; then echo "缺少 HYPERLINK_KEYSTORE_BASE64 secret"; exit 1; fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/hyperlink-release.p12
+          ls -l android/app/hyperlink-release.p12
 
       - name: Get packages
         run: flutter pub get
@@ -53,7 +63,12 @@ jobs:
 
       # 体积优化：按 ABI 拆分（每个包只含一种架构的 Flutter 引擎，体积约为通用包的一半）
       # + Dart 混淆（再省一点，并生成符号表方便以后定位堆栈）
-      - name: Build release APKs (split per ABI, obfuscated)
+      - name: Build release APKs (split per ABI, obfuscated, release-signed)
+        env:
+          HYPERLINK_KEYSTORE_FILE: hyperlink-release.p12
+          HYPERLINK_KEYSTORE_PASSWORD: ${{ secrets.HYPERLINK_KEYSTORE_PASSWORD }}
+          HYPERLINK_KEY_ALIAS: hyperlink
+          HYPERLINK_KEY_PASSWORD: ${{ secrets.HYPERLINK_KEYSTORE_PASSWORD }}
         run: flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols
 
       - name: Collect APKs
@@ -64,6 +79,12 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/hyperlink-${V}-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk      "dist/hyperlink-${V}-x86_64.apk"
           ls -lh dist
+          rm -f android/app/hyperlink-release.p12
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$APKSIGNER" verify --print-certs "dist/hyperlink-${GITHUB_REF_NAME}-arm64-v8a.apk" | head -8
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -90,20 +111,15 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.0.2）
-            - **修复 B 站等 App 先跳浏览器的问题**：应用内置了一个小型原生通道，打开链接时用 Android Intent **点名包名**
-              （B 站 `tv.danmaku.bili`、快手 `com.smile.gifmaker`、小红书 `com.xingin.xhs`、知乎 `com.zhihu.android`、
-              微博 `com.sina.weibo`、抖音 `com.ss.android.ugc.aweme`、YouTube `com.google.android.youtube`、微信 `com.tencent.mm`）
-              把深链直接发给对应 App，不依赖系统的 App Links 校验，也不会被浏览器截走
-            - **添加时就保存「App 直达链接」**：粘贴分享文字后自动算出 `bilibili://video/{av号}`、`kwai://work/{id}`、
-              `xhsdiscover://item/{id}`、`zhihu://answers/{id}`、`snssdk1128://aweme/detail/{id}` 等深链并存入数据库，
-              页面会显示识别结果；原始分享链接同时保留只作兜底。老收藏没有深链的会在点开时现场补算
-            - B 站优先用 av 号深链（添加时通过公开接口把 BV 换成 av 号）；打开顺序：点名包名 + 深链 → 系统深链 →
-              点名包名 + 网页版 → 系统网页 → 原始链接
-            - 其余功能同 v3.0.0：Hyperlink 通用链接收藏、分类、备注展开、导出/导入两级勾选与全选、分类映射、自动去重、按 ABI 拆分瘦身
-            - **导出**：全部导出；或两级勾选——勾整个分类、展开分类只勾其中几条链接、右上角一键全选
-            - **导入**：全部导入 / 部分导入 / 完整覆盖；合并类导入先选每个分类合并到现有分类还是按原名新建；部分导入同样是两级勾选 + 全选；按「目标分类 + 标题 + 链接」自动去重
-            - 包体优化：按 ABI 拆分 + Dart 混淆，单个安装包体积减半
+            ### 本版内容（v3.1.0）
+            - **修复「软件包与现有软件包存在冲突」**：改用固定的发布签名密钥（存在仓库 Secrets 里），以后每个版本签名一致，可以直接覆盖安装
+            - ⚠️ **v3.1.0 是一次性过渡版本**：之前版本用的是每次构建随机生成的调试签名，所以从旧版升级到 v3.1.0 需要先卸载再装一次。
+              请先在旧版里「导入导出 → 全部导出」把备份存好（发到微信/存到文件），卸载旧版、装好 v3.1.0 后再「导入」恢复。**从 v3.1.0 起以后再更新都能直接覆盖安装**
+            - **规则外链接也能直达 App**：添加时如果平台不在规则内（或规则内没找到深链），会自动抓取该网页，从页面里找"唤起 App"的线索——
+              `al:android:url` + `al:android:package` 元信息、`intent://…` 链接、meta refresh 跳转、页面中的自定义 scheme 链接（如 `xxx://`）；
+              找到就保存为 App 直达链接（连包名一起记下，点名启动），识别页会显示出来；实在找不到才退回系统 / 浏览器
+            - 其余同前：点名包名打开（抖音 / B站 / 快手 / 小红书 / 知乎 / 微博 / YouTube / 微信）、添加时保存 App 直达链接、
+              分类、备注展开、导出/导入两级勾选与全选、分类映射、自动去重、按 ABI 拆分瘦身
 
             > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
           files: dist/*.apk

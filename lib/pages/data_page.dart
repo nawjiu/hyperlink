@@ -353,6 +353,7 @@ class _DataPageState extends State<DataPage> {
       videoId: d.videoId,
       appId: d.appId,
       appLink: d.appLink,
+      appPackage: d.appPackage,
       rawLink: d.rawLink,
       resolvedUrl: d.resolvedUrl,
       createdAt: d.createdAt,

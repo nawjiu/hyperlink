@@ -89,6 +89,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
         videoId: video.videoId,
         appId: video.appId,
         appLink: video.appLink,
+        appPackage: video.appPackage,
         resolvedUrl: video.resolvedUrl,
         rawUrl: video.rawLink,
       );
@@ -165,7 +166,25 @@ class _VideoEditPageState extends State<VideoEditPage> {
 
     setState(() => _linkState = _LinkState.parsing);
 
-    final result = await VideoPlatforms.parse(text);
+    var result = await VideoPlatforms.parse(text);
+
+    // 规则内没拿到 App 直达链接（规则外的网页，或微博 / 视频号这类没有稳定深链的平台）：
+    // 抓一次页面，从 HTML 里找唤起 App 的线索（al:android:url、intent://、meta refresh、xxx:// 等）
+    if (result.hasUrl && !result.hasAppLink) {
+      final pageLink = await VideoPlatforms.extractPageAppLink(result.resolvedUrl ?? result.rawUrl!);
+      if (pageLink != null) {
+        result = ParsedVideoLink(
+          platform: result.platform,
+          videoId: result.videoId,
+          appId: result.appId,
+          appLink: pageLink.appLink,
+          appPackage: pageLink.appPackage,
+          resolvedUrl: result.resolvedUrl,
+          rawUrl: result.rawUrl,
+        );
+      }
+    }
+
     if (!mounted || seq != _parseSeq) return;
     setState(() {
       if (result.hasUrl) {
@@ -433,6 +452,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           videoId: parsed.videoId,
           appId: parsed.appId,
           appLink: parsed.appLink,
+          appPackage: parsed.appPackage,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
@@ -447,6 +467,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
           videoId: parsed.videoId,
           appId: parsed.appId,
           appLink: parsed.appLink,
+          appPackage: parsed.appPackage,
           rawLink: rawLink,
           resolvedUrl: parsed.resolvedUrl,
         );
