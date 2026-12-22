@@ -1,0 +1,17 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+*.log
+
+# android/ 由 CI 里的 `flutter create --platforms=android` 按当前 Flutter 模板生成
+/android/
+/ios/
+
+# 本地下载的构建产物
+/dist/

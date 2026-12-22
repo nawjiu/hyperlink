@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show Flutter version
+        run: flutter --version
+
+      # android/ 不入库，每次用当前 Flutter 模板重新生成，避免 Gradle / AGP 版本写死
+      - name: Generate Android platform folder
+        run: |
+          flutter create --platforms=android --org com.caipuben --project-name recipe_book /tmp/tpl
+          rm -rf android
+          cp -r /tmp/tpl/android ./android
+
+      - name: Patch AndroidManifest (app name, permissions, queries)
+        run: python3 tool/patch_android.py
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Analyze (report only)
+        run: flutter analyze || true
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/caipuben-${GITHUB_REF_NAME}.apk"
+          ls -lh dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: caipuben-apk
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 菜谱本 ${{ github.ref_name }}
+          body: |
+            ## 菜谱本 ${{ github.ref_name }}（Android）
+
+            把抖音里看到的做菜视频，变成搜得到、点开就看的菜谱。
+
+            ### 下载安装
+            1. 点下面的 `caipuben-${{ github.ref_name }}.apk` 下载到手机
+            2. 点安装包，允许「安装未知来源应用」后安装
+            3. 首次打开：在抖音点「分享 → 复制链接」，回到菜谱本点「添加菜谱」粘贴，起个菜名保存即可
+
+            ### 本版功能
+            - 粘贴抖音分享文字自动识别视频，手填菜名保存到本机
+            - 按菜名实时搜索
+            - 点卡片直接跳到抖音对应视频（没装抖音时用浏览器打开）
+            - 长按卡片：修改菜名 / 更换链接 / 复制原链接 / 删除
+            - 导出备份为 .json 文件，随时发给朋友或存网盘
+            - 导入备份可选「全部导入 / 部分导入 / 完整覆盖」
+
+            > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的菜谱。
+          files: dist/*.apk
+          generate_release_notes: false
