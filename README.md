@@ -11,8 +11,9 @@
   2. 不点名包名直接发深链，交给系统
   3. 平台网页地址：先点名交给对应 App（走它自己的 App Links），再交给系统（App 优先、浏览器兜底）
   4. 短链解析后的最终地址 → 原始链接（交给系统 / 浏览器兜底）
+- **手动「尝试识别跳转地址」**：添加页里如果没取到 App 直达链接（未识别的平台或规则内没拿到深链），会显示「尝试识别跳转地址」按钮，点一下重新解析短链 / 落地页 / 页面里的唤起线索；识别到会提示并显示直达链接
 - **规则外的链接也能直达 App**：如果域名不在规则里（或规则里没取到深链），添加时会抓一次该网页，从 HTML 里找唤起 App 的线索：
-  `al:android:url` + `al:android:package` 元信息 → `intent://…` 链接 → `meta refresh` 跳转 → 页面里的自定义 scheme 链接（`xxx://…`）。
+  `al:android:url` + `al:android:package` 元信息 → `intent://…` 链接 → `meta refresh` 跳转 → 页面里的自定义 scheme 链接（`xxx://…`，会跳过 `alipays://` 等支付类 scheme）。
   找到就把 App 直达链接（以及能拿到的目标包名）一并存下来，点开时点名启动；实在找不到才退回系统 / 浏览器
 - **搜索**：分类内搜标题 + 备注；首页可跨全部分类搜
 - **导入导出**：
@@ -56,6 +57,8 @@
 | 知乎 | `question:xx` / `answer:xx` / `article:xx` | `zhihu://questions|answers|articles/{id}` | 原链接交给系统（知乎 App Links） |
 | 微博 | — | — | 原链接交给系统（微博 App Links） |
 | 什么值得买 | `/p/{数字id}` | `smzdm://detail_haojia?id={id}` → `smzdm://youhui/{id}` | `smzdm.com/p/{id}/`（点名包名 `com.smzdm.client.android`） |
+| 淘宝 / 天猫 | `item.htm?id={id}`（`e.tb.cn`、`m.tb.cn` 短链跟跳转并读落地页） | `taobao://item.taobao.com/item.htm?id={id}`（天猫 `taobao://detail.tmall.com/item.htm?id={id}`） | `item.taobao.com/item.htm?id={id}`（点名 `com.taobao.taobao`） |
+| 拼多多 | `goods_id=`（`goods2.html?ps=…` 跟 307 跳转） | `pinduoduo://com.xunmeng.pinduoduo/goods.html?goods_id={id}` | `mobile.yangkeduo.com/goods.html?goods_id={id}`（点名 `com.xunmeng.pinduoduo`） |
 | 其他网页 | — | — | 原链接交给系统，没有对应 App 时用浏览器 |
 
 > 各 App 的 scheme 可能随版本调整：深链打不开时会自动退到下一级，不会卡住。

@@ -75,6 +75,8 @@ class VideoPlatforms {
   static const String zhihu = 'zhihu';
   static const String weibo = 'weibo';
   static const String smzdm = 'smzdm';
+  static const String taobao = 'taobao';
+  static const String pinduoduo = 'pinduoduo';
   static const String generic = 'generic';
 
   static const List<String> all = <String>[
@@ -87,6 +89,8 @@ class VideoPlatforms {
     zhihu,
     weibo,
     smzdm,
+    taobao,
+    pinduoduo,
     generic,
   ];
 
@@ -100,6 +104,8 @@ class VideoPlatforms {
     zhihu: '知乎',
     weibo: '微博',
     smzdm: '什么值得买',
+    taobao: '淘宝',
+    pinduoduo: '拼多多',
     generic: '网页',
   };
 
@@ -155,6 +161,23 @@ class VideoPlatforms {
         add('smzdm://detail_haojia?id=$id');
         add('smzdm://youhui/$id');
       }
+    } else if (platform == taobao) {
+      // 天猫商品 id 带 tmall: 前缀，用 detail.tmall.com 的 scheme；普通淘宝商品用 item.taobao.com
+      if (id.startsWith('tmall:')) {
+        final numId = id.substring(6);
+        if (numId.isNotEmpty) {
+          add('taobao://detail.tmall.com/item.htm?id=$numId');
+          add('taobao://item.taobao.com/item.htm?id=$numId');
+        }
+      } else if (id.isNotEmpty) {
+        add('taobao://item.taobao.com/item.htm?id=$id');
+        add('taobao://detail.tmall.com/item.htm?id=$id');
+      }
+    } else if (platform == pinduoduo) {
+      if (id.isNotEmpty) {
+        add('pinduoduo://com.xunmeng.pinduoduo/goods.html?goods_id=$id');
+        add('pinduoduo://com.xunmeng.pinduoduo/goods2.html?goods_id=$id');
+      }
     }
     return links;
   }
@@ -169,6 +192,8 @@ class VideoPlatforms {
     if (platform == zhihu) return const <String>['com.zhihu.android'];
     if (platform == weibo) return const <String>['com.sina.weibo'];
     if (platform == smzdm) return const <String>['com.smzdm.client.android'];
+    if (platform == taobao) return const <String>['com.taobao.taobao'];
+    if (platform == pinduoduo) return const <String>['com.xunmeng.pinduoduo'];
     if (platform == wechat) return const <String>['com.tencent.mm'];
     return const <String>[];
   }
@@ -188,6 +213,11 @@ class VideoPlatforms {
     if (platform == xiaohongshu) return 'https://www.xiaohongshu.com/explore/$videoId';
     if (platform == youtube) return 'https://www.youtube.com/watch?v=$videoId';
     if (platform == smzdm) return 'https://www.smzdm.com/p/$videoId/';
+    if (platform == taobao) {
+      if (videoId.startsWith('tmall:')) return 'https://detail.tmall.com/item.htm?id=${videoId.substring(6)}';
+      return 'https://item.taobao.com/item.htm?id=$videoId';
+    }
+    if (platform == pinduoduo) return 'https://mobile.yangkeduo.com/goods.html?goods_id=$videoId';
     return null;
   }
 
@@ -203,7 +233,7 @@ class VideoPlatforms {
 
   /// 不带协议头的常见链接
   static final RegExp _bareReg = RegExp(
-    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com|www\.smzdm\.com|m\.smzdm\.com|post\.smzdm\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
+    r'(?:v\.douyin\.com|b23\.tv|bili2233\.cn|xhslink\.com|v\.kuaishou\.com|youtu\.be|m\.bilibili\.com|www\.bilibili\.com|www\.douyin\.com|www\.xiaohongshu\.com|www\.youtube\.com|www\.zhihu\.com|zhuanlan\.zhihu\.com|m\.weibo\.cn|weibo\.com|www\.smzdm\.com|m\.smzdm\.com|post\.smzdm\.com|e\.tb\.cn|m\.tb\.cn|item\.taobao\.com|www\.taobao\.com|detail\.tmall\.com|mobile\.yangkeduo\.com|mobile\.pinduoduo\.com)/[A-Za-z0-9\-._~/?#@!$&()*+,;=%]+',
   );
 
   static final RegExp _bvReg = RegExp(r'BV[0-9A-Za-z]{10}');
@@ -218,6 +248,16 @@ class VideoPlatforms {
   static final RegExp _zhihuAnswerReg = RegExp(r'/question/(\d+)/answer/(\d+)');
   static final RegExp _zhihuQuestionReg = RegExp(r'/question/(\d+)');
   static final RegExp _zhihuArticleReg = RegExp(r'zhuanlan\.zhihu\.com/p/(\d+)');
+  static final RegExp _taobaoIdReg = RegExp(r'[?&](?:id|itemId|item_id)=(\d{5,})');
+  static final RegExp _pddGoodsIdReg = RegExp(r'[?&]goods_id=(\d{5,})');
+
+  /// 淘宝 / 天猫商品 id；天猫的会带 "tmall:" 前缀，打开时换 detail.tmall.com 的 scheme
+  static String? _extractTaobaoId(String text) {
+    final m = _taobaoIdReg.firstMatch(text);
+    if (m == null) return null;
+    final id = m.group(1)!;
+    return text.toLowerCase().contains('tmall.') ? 'tmall:$id' : id;
+  }
 
   // ------------------------------------------------------------------ 入口
 
@@ -260,6 +300,10 @@ class VideoPlatforms {
     if (h.endsWith('zhihu.com')) return zhihu;
     if (h.endsWith('weibo.com') || h.endsWith('weibo.cn')) return weibo;
     if (h.endsWith('smzdm.com')) return smzdm;
+    if (h.endsWith('taobao.com') || h.endsWith('tb.cn') || h.endsWith('tmall.com') || h.endsWith('tmall.hk')) {
+      return taobao;
+    }
+    if (h.endsWith('yangkeduo.com') || h.endsWith('pinduoduo.com')) return pinduoduo;
     return generic;
   }
 
@@ -291,6 +335,12 @@ class VideoPlatforms {
       // 好价 / 发现详情页 /p/{数字id}；post.smzdm.com/p/xxxx 这类好文是字母数字 id，不硬套 scheme，走兜底
       final m = RegExp(r'/p/(\d{5,})').firstMatch(text);
       return m?.group(1);
+    }
+    if (platform == taobao) {
+      return _extractTaobaoId(text);
+    }
+    if (platform == pinduoduo) {
+      return _pddGoodsIdReg.firstMatch(text)?.group(1);
     }
     if (platform == zhihu) {
       final answer = _zhihuAnswerReg.firstMatch(text);
@@ -344,6 +394,43 @@ class VideoPlatforms {
       );
     }
 
+    // 淘宝 / 天猫短链（e.tb.cn / m.tb.cn）：先跟重定向，再抓落地页里的目标商品地址（页面里通常写着 var url = '...'）
+    if (platform == taobao) {
+      final resolved = await _resolveTaobaoLink(rawUrl);
+      if (resolved != null && resolved.isNotEmpty) {
+        final targetId = _extractTaobaoId(resolved);
+        return ParsedVideoLink(
+          platform: taobao,
+          videoId: targetId,
+          appLink: primaryAppLink(taobao, targetId),
+          resolvedUrl: resolved,
+          rawUrl: rawUrl,
+        );
+      }
+    }
+
+    // 拼多多分享链接（goods2.html?ps=xxx）：307 跳到带 goods_id 的地址
+    if (platform == pinduoduo) {
+      String? resolved;
+      try {
+        resolved = await _followRedirects(rawUrl).timeout(const Duration(seconds: 10));
+      } catch (_) {
+        resolved = null;
+      }
+      if (resolved != null && resolved.isNotEmpty) {
+        final resolvedId = extractVideoId(pinduoduo, resolved);
+        if (resolvedId != null) {
+          return ParsedVideoLink(
+            platform: pinduoduo,
+            videoId: resolvedId,
+            appLink: primaryAppLink(pinduoduo, resolvedId),
+            resolvedUrl: resolved,
+            rawUrl: rawUrl,
+          );
+        }
+      }
+    }
+
     // 短链：联网跟随重定向
     if (_isShortHost(_hostOf(rawUrl))) {
       String? resolved;
@@ -369,6 +456,34 @@ class VideoPlatforms {
     }
 
     return ParsedVideoLink(platform: platform, rawUrl: rawUrl);
+  }
+
+  /// 解析淘宝 / 天猫短链：先试 3xx，再抓落地页 HTML 找 item.taobao.com / detail.tmall.com 的目标地址
+  static Future<String?> _resolveTaobaoLink(String url) async {
+    try {
+      final hopped = await _followRedirects(url).timeout(const Duration(seconds: 10));
+      if (hopped != null && _extractTaobaoId(hopped) != null) return hopped;
+    } catch (_) {
+      // 继续走抓页面
+    }
+    final client = http.Client();
+    try {
+      final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
+      if (page == null) return null;
+      if (_extractTaobaoId(page.finalUri) != null) return page.finalUri;
+      for (final m in _urlReg.allMatches(page.html)) {
+        final candidate = _cleanHtmlEntities(_clean(m.group(0)!));
+        final lower = candidate.toLowerCase();
+        if (!lower.contains('taobao.com') && !lower.contains('tmall.')) continue;
+        if (_extractTaobaoId(candidate) == null) continue;
+        if (lower.contains('/item.htm') || lower.contains('item.htm')) return candidate;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
   }
 
   static bool _isShortHost(String host) {
@@ -459,6 +574,8 @@ class VideoPlatforms {
     'http', 'https', 'javascript', 'mailto', 'tel', 'sms', 'data', 'file', 'content', 'about',
     'blob', 'ftp', 'ftps', 'ws', 'wss', 'intent', 'market', 'android', 'vnd', 'magnet', 'ed2k',
     'thunder', 'urn', 'view-source',
+    // 支付类 scheme 不当作网页的 App 跳转目标（很多购物页里都混着 alipays:// 支付链接）
+    'alipays', 'alipay', 'alipayqr', 'alipayhk', 'unionpay',
   };
 
   /// 规则外的普通网页：抓一次页面，从 HTML 里找"唤起 App"的线索。

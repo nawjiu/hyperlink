@@ -57,6 +57,7 @@ class _VideoEditPageState extends State<VideoEditPage> {
   bool _saving = false;
   bool _saved = false;
   bool _allowPop = false;
+  bool _detecting = false;
 
   _LinkState _linkState = _LinkState.idle;
   ParsedVideoLink? _parsed;
@@ -195,6 +196,45 @@ class _VideoEditPageState extends State<VideoEditPage> {
         _linkState = _LinkState.failed;
       }
     });
+  }
+
+  /// 手动「尝试识别跳转地址」：重新解析一遍（含短链/落地页/页面里的唤起线索），尽量挖出 App 直达链接
+  Future<void> _tryDetectAppLink() async {
+    if (_detecting) return;
+    final text = _linkController.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _detecting = true);
+    final seq = ++_parseSeq;
+
+    var result = await VideoPlatforms.parse(text);
+    if (result.hasUrl && !result.hasAppLink) {
+      final pageLink = await VideoPlatforms.extractPageAppLink(result.resolvedUrl ?? result.rawUrl!);
+      if (pageLink != null) {
+        result = ParsedVideoLink(
+          platform: result.platform,
+          videoId: result.videoId,
+          appId: result.appId,
+          appLink: pageLink.appLink,
+          appPackage: pageLink.appPackage,
+          resolvedUrl: result.resolvedUrl,
+          rawUrl: result.rawUrl,
+        );
+      }
+    }
+
+    if (!mounted || seq != _parseSeq) return;
+    setState(() {
+      _detecting = false;
+      if (result.hasUrl) {
+        _parsed = result;
+        _linkState = _LinkState.parsed;
+      }
+    });
+    if (result.hasAppLink) {
+      _toast('已识别到 App 直达链接：${result.appLink}');
+    } else {
+      _toast('没找到可用的 App 跳转地址，保存后点开会交给系统处理');
+    }
   }
 
   Future<void> _pasteFromClipboard() async {
@@ -719,6 +759,27 @@ class _VideoEditPageState extends State<VideoEditPage> {
                       if (_linkState != _LinkState.idle) ...[
                         const SizedBox(height: 10),
                         _buildParseBanner(),
+                      ],
+                      if (_parsed != null && _parsed!.hasUrl && !_parsed!.hasAppLink) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _detecting ? null : _tryDetectAppLink,
+                          icon: _detecting
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                                )
+                              : const Icon(Icons.travel_explore_rounded, size: 17),
+                          label: Text(_detecting ? '正在尝试识别…' : '尝试识别跳转地址'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            side: const BorderSide(color: Color(0xFFC9C5FB)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
                       ],
                     ],
                   ),

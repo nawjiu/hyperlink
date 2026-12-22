@@ -111,13 +111,18 @@ jobs:
             不确定就下 `arm64-v8a`，装不上（提示与设备不兼容）再换 `armeabi-v7a`。三个包只需装一个。
             可以直接覆盖安装旧版「片单」（包名相同、签名一致，原有分类和收藏会保留）。
 
-            ### 本版内容（v3.2.0）
-            - **新增内置规则：什么值得买（smzdm.com）**。它的网页有 WAF 反爬（返回 202 验证页），抓不到页面里的唤起线索，
-              所以直接内置：识别 `www.smzdm.com/p/{数字id}` / `m.smzdm.com/p/{数字id}`，生成
-              `smzdm://detail_haojia?id={id}`（App 自己分享粘贴板里的 scheme）与 `smzdm://youhui/{id}` 两个候选，
-              打开时点名 `com.smzdm.client.android` 直接进 App 的对应详情页
-            - 「去什么值得买看」按钮文字在卡片上显示为「去值得买看」；`post.smzdm.com/p/xxxx` 这类好文没有公开 scheme，仍走“点名包名打开原链接 → 系统兜底”
-            - 其余同 v3.1.0：固定发布签名（以后都能覆盖安装）、添加时保存 App 直达链接、规则外网页自动提取唤起线索、
+            ### 本版内容（v3.3.0）
+            - **新增内置规则：拼多多**。`mobile.yangkeduo.com/goods2.html?ps=…` 分享链接会先跟 307 跳转拿到 `goods_id`，
+              再生成 `pinduoduo://com.xunmeng.pinduoduo/goods.html?goods_id=…`，点名 `com.xunmeng.pinduoduo` 打开；也识别带 `goods_id` 的长链接
+            - **新增内置规则：淘宝 / 天猫**。`e.tb.cn` / `m.tb.cn` 短链会跟跳转并抓落地页里的目标商品地址（页面里写着 `var url = '…item.htm?id=…'`），
+              得到商品 id 后生成 `taobao://item.taobao.com/item.htm?id=…`（天猫商品用 `taobao://detail.tmall.com/item.htm?id=…`），点名 `com.taobao.taobao` 打开
+            - **修复淘宝短链跳到支付宝**：之前淘宝链接被当普通网页处理，从页面里最先挖到的是 `alipays://` 支付链接。
+              现在页面线索提取把 `alipays / alipay / alipayqr / unionpay` 等支付 scheme 排除，并且淘宝/天猫走专属规则
+            - **添加页新增「尝试识别跳转地址」按钮**：当链接没取到 App 直达链接时（未识别平台、或规则内平台没拿到深链），
+              可以点一下重新尝试（重新解析短链 / 落地页 / 页面里的 al:android:url、intent://、meta refresh、自定义 scheme），
+              识别到会提示并显示直达链接；仍找不到会提示保存后交给系统处理
+            - 含 v3.2.0 的什么值得买规则（`/p/{id}` → `smzdm://detail_haojia?id=…` / `smzdm://youhui/…`，点名 `com.smzdm.client.android`）
+            - 其余同 v3.1.0：固定发布签名（可直接覆盖安装）、添加时保存 App 直达链接、规则外网页自动提取唤起线索、
               分类 / 备注展开 / 导入导出两级勾选 / 分类映射 / 自动去重
 
             > 数据只保存在手机本地，不联网同步、不注册账号。卸载 App 会同时清除已存的收藏，换机前记得先导出备份。
