@@ -656,6 +656,47 @@ class VideoPlatforms {
     ];
   }
 
+  /// 隐藏 WebView 探针：真正加载页面并执行 JS，由原生侧拦下运行时触发的 scheme / intent 跳转
+  static Future<List<AppLinkCandidate>> _probePageWithWebView(String url) async {
+    try {
+      final res = await _launcherChannel
+          .invokeMethod<List<Object?>>('probe', <String, Object?>{'url': url})
+          .timeout(const Duration(seconds: 22));
+      if (res == null || res.isEmpty) return const <AppLinkCandidate>[];
+      final out = <AppLinkCandidate>[];
+      final seen = <String>{};
+      for (final raw in res.whereType<String>()) {
+        final link = _normalizeProbeLink(raw);
+        if (link == null) continue;
+        final key = link.toLowerCase();
+        if (!seen.add(key)) continue;
+        out.add(AppLinkCandidate(url: link, source: '页面运行脚本时触发的跳转（WebView 探针）'));
+        if (out.length >= 6) break;
+      }
+      return out;
+    } catch (_) {
+      return const <AppLinkCandidate>[];
+    }
+  }
+
+  /// 过滤探针带回来的地址：只要 App 专属 scheme 或 intent://，排除 http(s) / 支付 / 空壳
+  static String? _normalizeProbeLink(String raw) {
+    var v = raw.trim();
+    if (v.length < 5 || v.length > 800) return null;
+    if (v.contains('&amp;') || v.contains('&quot;')) v = _cleanHtmlEntities(v);
+    if (v.toLowerCase().startsWith('intent://')) {
+      return v.contains('#Intent;') ? v : null;
+    }
+    final lower = v.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) return null;
+    final idx = v.indexOf('://');
+    if (idx <= 0) return null;
+    final scheme = v.substring(0, idx).toLowerCase();
+    if (_reservedSchemes.contains(scheme) || scheme.length < 3) return null;
+    if (!_hasAppLinkPayload(v)) return null;
+    return v;
+  }
+
   /// 规则外的普通网页：抓一次页面，按多种规则找"唤起 App"的线索，返回所有候选（已去重、按可信度排序）。
   ///
   /// 识别手段：
@@ -672,7 +713,12 @@ class VideoPlatforms {
       final systemPackages = await _resolveSystemApps(finalUri);
 
       if (page == null) {
-        return _systemCandidates(finalUri, systemPackages);
+        var fallback = _systemCandidates(finalUri, systemPackages);
+        if (fallback.isEmpty) {
+          final probed = await _probePageWithWebView(finalUri);
+          fallback = _mergeCandidates(fallback, probed, max: 8);
+        }
+        return fallback;
       }
 
       var list = _parsePageAppLinks(page.html, finalUri, systemPackages);
@@ -693,6 +739,13 @@ class VideoPlatforms {
             list = _mergeCandidates(list, fromScripts, max: 8);
           }
         }
+      }
+
+      // 静态 HTML / 脚本里都没找到：用隐藏 WebView 真正跑一遍页面 JS，拦下运行时触发的 xxx:// / intent://
+      // （对应浏览器里「在 App 中打开」的场景：深链由脚本动态拼接、或点了“打开 App”按钮才触发）
+      if (list.isEmpty) {
+        final probed = await _probePageWithWebView(finalUri);
+        list = _mergeCandidates(list, probed, max: 8);
       }
 
       // 页面里拿到的自定义 scheme（如 kwai://、smzdm://）如果没带包名，再问系统能不能匹配到处理它的 App，

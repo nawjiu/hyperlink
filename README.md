@@ -16,6 +16,7 @@
   2. 页面 HTML：`al:android:url` / `android-app://` 声明 / `intent://` / meta refresh / 内联脚本·JSON 里的自定义 scheme（兼容 `:\/\/` 转义与 `%3A%2F%2F` 编码）/ 京东 skuId 拼接；
   3. 页面引用的同域外部 JS 文件（单页应用的深链常拼在脚本里）；
   4. 仍为空时用微信 UA 再抓一次页面；
+  4.5 **WebView 运行时探针**：原生隐藏 WebView 真正加载页面并执行 JS，拦截 `shouldOverrideUrlLoading` 的运行时 `xxx://`/`intent://` 跳转、挂钩 `window.open`、收集渲染后的 DOM，并自动点「打开 App」类按钮后再收集——等价于浏览器「在 App 中打开」的检测方式；
   5. 自定义 scheme 没带包名时，再问系统能否匹配到处理它的 App 并补包名。
 - **多规则识别 + 多候选选择**：抓页面时同时按 7 类规则找唤起线索（`al:android:url`、`android-app://` App Links 声明、`intent://`、meta refresh、内联脚本/JSON 里的自定义 scheme、京东 skuId 拼深链、只声明包名时用网页地址兜底），去重后最多保留 8 条候选：
   - **只有 1 条** → 自动填上，直接保存即可；

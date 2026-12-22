@@ -62,24 +62,37 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     </queries>
 """
 
-MAIN_ACTIVITY_TEMPLATE = """package __PACKAGE__
+MAIN_ACTIVITY_TEMPLATE = r"""package __PACKAGE__
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONTokener
 
 /**
  * Hyperlink：自带一个极小的原生通道 hyperlink/launcher。
- * - open(url, package?)：用 ACTION_VIEW 发 Intent；传了 package 就 setPackage 点名目标 App，
- *   也支持 intent:// 形式的地址（Intent.parseUri）。不依赖系统可见性 / App Links 校验，不会被浏览器截走。
- * - resolve(url)：返回系统里能打开该网址/深链的「非浏览器」App 包名列表。
- *   浏览器里「在 App 中打开」用的就是这套 App Links 匹配，解析页面时拿来当通用跳转线索。
+ * - open(url, package?)：ACTION_VIEW 发 Intent；传 package 就 setPackage 点名目标 App；支持 intent://。
+ * - resolve(url)：返回系统里能打开该网址/深链的「非浏览器」App 包名（浏览器「在 App 中打开」用的同一套 App Links 匹配）。
+ * - probe(url)：用隐藏 WebView 真正加载页面、执行 JS，拦截运行时产生的 xxx:// / intent:// 跳转。
+ *   静态 HTML 里找不到线索的页面（深链由脚本动态拼接 / 点按钮才触发）靠它兜底。
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "hyperlink/launcher"
+    private var probing = false
+
+    private val probeReg = Regex("intent://[^\\s\"'<>\\\\]+|[a-zA-Z][a-zA-Z0-9+.\\-]{1,24}://[^\\s\"'<>\\\\]{2,460}")
 
     // 浏览器类包名（识别「能打开网址的 App」时排除掉）
     private val browserPackages = setOf(
@@ -126,6 +139,145 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun extractProbeLinks(text: String?, out: MutableSet<String>) {
+        if (text.isNullOrEmpty()) return
+        val cleaned = text.replace("&amp;", "&").replace("\\/", "/")
+        for (m in probeReg.findAll(cleaned)) {
+            val raw = m.value.trim()
+            if (raw.length in 5..800) out.add(raw)
+        }
+    }
+
+    private fun harvestJsPayload(json: String?, out: MutableSet<String>) {
+        if (json.isNullOrEmpty() || json == "null") return
+        try {
+            val decoded = JSONTokener(json).nextValue()
+            if (decoded !is String) return
+            val arr = JSONArray(decoded)
+            for (i in 0 until arr.length()) {
+                extractProbeLinks(arr.optString(i), out)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun probePage(url: String, result: MethodChannel.Result) {
+        if (probing) {
+            result.success(emptyList<String>())
+            return
+        }
+        probing = true
+        val main = Handler(Looper.getMainLooper())
+        val captured = LinkedHashSet<String>()
+        var finished = false
+        var web: WebView? = null
+        var softPosted = false
+
+        fun finish() {
+            if (finished) return
+            finished = true
+            try { web?.stopLoading() } catch (_: Exception) {}
+            try { (web?.parent as? android.view.ViewGroup)?.removeView(web) } catch (_: Exception) {}
+            try { web?.destroy() } catch (_: Exception) {}
+            web = null
+            probing = false
+            result.success(captured.toList())
+        }
+
+        // 点一下页面里“打开App / 在App中打开”之类的按钮，再返回脚本钩子攒到的地址
+        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去).{0,6}(app|客户端|应用)|在.{0,4}(app|应用).{0,4}打开|立即打开|open\\s+in\\s+app|open\\s+app/i;var all=document.querySelectorAll('a,button,div,span');var clicked=0;for(var i=0;i<all.length&&clicked<3;i++){var el=all[i];if(el.children&&el.children.length>2)continue;var t=(el.innerText||el.textContent||'').trim();if(t.length>0&&t.length<=16&&re.test(t)){try{el.click();clicked++;}catch(e){}}}var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify(c);}catch(e){return '[]';}})()"
+        // 把渲染后的 DOM 属性 / 整段 HTML 收集回来，交给原生正则再筛一遍
+        val collectJs = "(function(){try{var out=[];function rec(v){if(v&&typeof v==='string')out.push(v);}var attrs=['href','data-href','data-url','data-scheme','data-deeplink','data-link','onclick'];var els=document.querySelectorAll('a[href],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[onclick]');for(var i=0;i<els.length&&i<600;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute(attrs[j]);if(v)rec(v);}}var html=document.documentElement?document.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);return JSON.stringify(out);}catch(e){return '[]';}})()"
+        // 页面一开始就挂钩 window.open 等，记下脚本动态拼出来的跳转地址
+        val hookJs = "(function(){try{if(window.__hlHooked)return;window.__hlHooked=true;window.__hlCap=window.__hlCap||[];window.__hlRec=function(u){try{if(typeof u==='string'&&u.length>2)window.__hlCap.push(u);}catch(e){}};var _o=window.open;window.open=function(u){window.__hlRec(String(u));try{return _o?_o.apply(window,arguments):null;}catch(e){return null;}};}catch(e){}})()"
+
+        main.postDelayed({ finish() }, 15000)
+        main.post {
+            try {
+                val wv = WebView(this@MainActivity)
+                val settings = wv.settings
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.loadsImagesAutomatically = false
+                settings.blockNetworkImage = true
+                settings.userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val u = request?.url?.toString() ?: return false
+                        if (u.startsWith("http://") || u.startsWith("https://")) return false
+                        if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
+                        extractProbeLinks(u, captured)
+                        return true
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun shouldOverrideUrlLoading(view: WebView?, u: String?): Boolean {
+                        if (u.isNullOrEmpty()) return false
+                        if (u.startsWith("http://") || u.startsWith("https://")) return false
+                        if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
+                        extractProbeLinks(u, captured)
+                        return true
+                    }
+
+                    override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
+                        super.onPageStarted(view, u, favicon)
+                        try {
+                            view?.evaluateJavascript(hookJs, null)
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView?, u: String?) {
+                        super.onPageFinished(view, u)
+                        if (softPosted || finished) return
+                        softPosted = true
+                        main.postDelayed({
+                            if (finished) return@postDelayed
+                            try {
+                                view?.evaluateJavascript(collectJs) { json -> harvestJsPayload(json, captured) }
+                            } catch (_: Exception) {
+                            }
+                        }, 700)
+                        main.postDelayed({
+                            if (finished) return@postDelayed
+                            try {
+                                view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured) }
+                            } catch (_: Exception) {
+                            }
+                        }, 1400)
+                        main.postDelayed({
+                            if (finished) return@postDelayed
+                            try {
+                                view?.evaluateJavascript(collectJs) { json ->
+                                    harvestJsPayload(json, captured)
+                                    finish()
+                                }
+                            } catch (_: Exception) {
+                                finish()
+                            }
+                        }, 3000)
+                    }
+                }
+                wv.webChromeClient = WebChromeClient()
+                // 挂一个 1x1 透明视图，避免部分 ROM 对“未挂载 WebView”暂停脚本 / 定时器
+                try {
+                    val container = findViewById<android.view.ViewGroup>(android.R.id.content)
+                    if (container != null) {
+                        wv.layoutParams = android.view.ViewGroup.LayoutParams(1, 1)
+                        wv.alpha = 0f
+                        container.addView(wv)
+                    }
+                } catch (_: Exception) {
+                }
+                web = wv
+                wv.loadUrl(url)
+            } catch (e: Exception) {
+                finish()
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
@@ -160,6 +312,14 @@ class MainActivity : FlutterActivity() {
                             result.success(emptyList<String>())
                         } else {
                             result.success(resolvePackages(url))
+                        }
+                    }
+                    "probe" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrEmpty() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+                            result.success(emptyList<String>())
+                        } else {
+                            probePage(url, result)
                         }
                     }
                     else -> result.notImplemented()
