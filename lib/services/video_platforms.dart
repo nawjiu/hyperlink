@@ -647,23 +647,32 @@ class VideoPlatforms {
 
   /// 问系统：这个网址在手机上能被哪些「非浏览器」App 打开，同时返回系统原始计数（诊断用）。
   /// 浏览器里那句「在 App 中打开 / 用其他应用打开」靠的就是 Android 的 App Links 匹配，这里走同一套机制拿包名。
-  static Future<({List<String> packages, String diag})> _resolveSystemAppsInfo(String url) async {
+  static Future<({List<String> packages, Map<String, String> labels, String diag})> _resolveSystemAppsInfo(String url) async {
     try {
       final res = await _launcherChannel.invokeMethod<Map<Object?, Object?>>('resolve', <String, Object?>{'url': url});
-      if (res == null) return (packages: const <String>[], diag: 'null');
+      if (res == null) {
+        return (packages: const <String>[], labels: const <String, String>{}, diag: 'null');
+      }
       final raw = res['packages'];
       var packages = const <String>[];
       if (raw is List) {
-        packages = raw.whereType<String>().where((e) => e.isNotEmpty).take(3).toList(growable: false);
+        packages = raw.whereType<String>().where((e) => e.isNotEmpty).take(6).toList(growable: false);
+      }
+      final labels = <String, String>{};
+      final rawLabels = res['labels'];
+      if (rawLabels is Map) {
+        rawLabels.forEach((k, v) {
+          if (k is String && v is String && v.isNotEmpty) labels[k] = v;
+        });
       }
       final diag = 'all:${res['allCount'] ?? '?'},br:${res['browsers'] ?? '?'}${res['error'] != null ? ',err:${res['error']}' : ''}';
-      return (packages: packages, diag: diag);
+      return (packages: packages, labels: labels, diag: diag);
     } catch (e) {
-      return (packages: const <String>[], diag: 'err:${e.runtimeType}');
+      return (packages: const <String>[], labels: const <String, String>{}, diag: 'err:${e.runtimeType}');
     }
   }
 
-  static Future<List<String>> _resolveSystemApps(String url) async => (await _resolveSystemAppsInfo(url)).packages;
+  static Future<List<String>> _resolveSystemApps(String url) async => (await _resolveSystemAppsInfo(url)).packages.take(3).toList(growable: false);
 
   static List<AppLinkCandidate> _systemCandidates(String url, List<String> packages) {
     return <AppLinkCandidate>[
@@ -673,14 +682,15 @@ class VideoPlatforms {
   }
 
   /// 隐藏 WebView 探针：真正加载页面并执行 JS，由原生侧拦下运行时触发的 scheme / intent 跳转
-  static Future<({List<AppLinkCandidate> candidates, String diag, bool downloadCta})> _probePageWithWebView(String url) async {
+  static Future<({List<AppLinkCandidate> candidates, String diag, bool downloadCta, String clickedLabel})> _probePageWithWebView(String url) async {
     try {
       final res = await _launcherChannel
           .invokeMethod<Map<Object?, Object?>>('probe', <String, Object?>{'url': url})
           .timeout(const Duration(seconds: 24));
-      if (res == null) return (candidates: const <AppLinkCandidate>[], diag: 'probe=null', downloadCta: false);
+      if (res == null) return (candidates: const <AppLinkCandidate>[], diag: 'probe=null', downloadCta: false, clickedLabel: '');
       final rawLinks = res['links'];
       final rawStats = res['stats'];
+      final clickedLabel = (res['clicked'] is String) ? (res['clicked'] as String) : '';
       final stats = <String, String>{};
       if (rawStats is Map) {
         rawStats.forEach((k, v) => stats['$k'] = '$v');
@@ -712,9 +722,9 @@ class VideoPlatforms {
       if (schemes.isNotEmpty) buffer.write(',sch:${schemes.join('/')}');
       if (stats['error'] != null) buffer.write(',err:${stats['error']}');
       if (stats['busy'] != null) buffer.write(',busy');
-      return (candidates: out, diag: buffer.toString(), downloadCta: downloadCta);
+      return (candidates: out, diag: buffer.toString(), downloadCta: downloadCta, clickedLabel: clickedLabel);
     } catch (e) {
-      return (candidates: const <AppLinkCandidate>[], diag: 'probeErr=${e.runtimeType}', downloadCta: false);
+      return (candidates: const <AppLinkCandidate>[], diag: 'probeErr=${e.runtimeType}', downloadCta: false, clickedLabel: '');
     }
   }
 
@@ -759,22 +769,29 @@ class VideoPlatforms {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
       final finalUri = page?.finalUri ?? url;
       final sysInfo = await _resolveSystemAppsInfo(finalUri);
-      final systemPackages = sysInfo.packages;
+      final systemPackages = sysInfo.packages.take(3).toList(growable: false);
       diag.add('http=${page == null ? 'fail' : page.html.length}');
       diag.add('sys=${systemPackages.length}(${sysInfo.diag})${systemPackages.isEmpty ? '' : '[${systemPackages.join(',')}]'}');
 
       if (page == null) {
         var fallback = _systemCandidates(finalUri, systemPackages);
+        var clickedLabel = '';
         if (fallback.isEmpty) {
           final probe = await _probePageWithWebView(finalUri);
           diag.add(probe.diag);
+          clickedLabel = probe.clickedLabel;
           fallback = _mergeCandidates(fallback, probe.candidates, max: 8);
           if (fallback.isEmpty && probe.downloadCta) {
             lastHint = '手机上没有检测到对应的 App（页面只提供下载 / 体验入口），已按普通链接处理';
           }
         }
+        final checked = await _verifyAndAttachPackages(fallback, clickedLabel, diag);
+        if (checked.list.isEmpty && checked.droppedUnopenable) {
+          lastHint = '手机上没有安装能打开这个跳转地址的 App（可能未安装对应 App），已按普通链接处理';
+        }
+        diag.add('final=${checked.list.length}');
         lastDiagnostics = diag.join(' | ');
-        return fallback;
+        return checked.list;
       }
 
       var list = _parsePageAppLinks(page.html, finalUri, systemPackages);
@@ -802,31 +819,23 @@ class VideoPlatforms {
 
       // 静态 HTML / 脚本里都没找到：用隐藏 WebView 真正跑一遍页面 JS，拦下运行时触发的 xxx:// / intent://
       // （对应浏览器里「在 App 中打开」的场景：深链由脚本动态拼接、或点了“打开 App”按钮才触发）
+      var clickedLabel = '';
       if (list.isEmpty) {
         final probe = await _probePageWithWebView(finalUri);
         diag.add(probe.diag);
+        clickedLabel = probe.clickedLabel;
         list = _mergeCandidates(list, probe.candidates, max: 8);
         if (list.isEmpty && probe.downloadCta) {
           lastHint = '手机上没有检测到对应的 App（页面只提供下载 / 体验入口），已按普通链接处理';
         }
       }
 
-      // 页面里拿到的自定义 scheme（如 kwai://、smzdm://）如果没带包名，再问系统能不能匹配到处理它的 App，
-      // 匹配到就把包名补上（打开时点名启动，更稳）
-      if (list.isNotEmpty) {
-        final enriched = <AppLinkCandidate>[];
-        for (final c in list) {
-          final isWeb = c.url.startsWith('http://') || c.url.startsWith('https://');
-          if (c.package == null && !isWeb) {
-            final pkgs = await _resolveSystemApps(c.url);
-            if (pkgs.isNotEmpty) {
-              enriched.add(AppLinkCandidate(url: c.url, package: pkgs.first, source: c.source));
-              continue;
-            }
-          }
-          enriched.add(c);
-        }
-        list = enriched;
+      // 页面里拿到的自定义 scheme 补包名；如果系统里没有任何已安装 App 能处理这个 scheme，
+      // 说明 App 没装：不当作跳转链接（丢弃），提示未安装
+      final checked = await _verifyAndAttachPackages(list, clickedLabel, diag);
+      list = checked.list;
+      if (list.isEmpty && checked.droppedUnopenable) {
+        lastHint = '手机上没有安装能打开这个跳转地址的 App（可能未安装对应 App），已按普通链接处理';
       }
       diag.add('final=${list.length}');
       lastDiagnostics = diag.join(' | ');
@@ -845,6 +854,44 @@ class VideoPlatforms {
     final list = await extractPageAppLinks(url);
     if (list.isEmpty) return null;
     return PageAppLink(appLink: list.first.url, appPackage: list.first.package);
+  }
+
+  /// 给没有包名的 scheme 候选问系统要能处理它的已安装 App：
+  /// - 有 → 补上包名（点击文字里出现某个 App 名称时优先选它），打开时点名启动，避免多个 App 抢同一个 scheme；
+  /// - 没有 → 说明手机里没有 App 能打开这个 scheme，丢弃该候选并标记 droppedUnopenable。
+  static Future<({List<AppLinkCandidate> list, bool droppedUnopenable})> _verifyAndAttachPackages(
+    List<AppLinkCandidate> list,
+    String clickedLabel,
+    List<String> diag,
+  ) async {
+    final out = <AppLinkCandidate>[];
+    var dropped = false;
+    final clickedLower = clickedLabel.toLowerCase();
+    for (final c in list) {
+      final isWeb = c.url.startsWith('http://') || c.url.startsWith('https://');
+      if (c.package == null && !isWeb) {
+        final info = await _resolveSystemAppsInfo(c.url);
+        if (info.packages.isNotEmpty) {
+          var chosen = info.packages.first;
+          if (clickedLower.isNotEmpty) {
+            for (final pkg in info.packages) {
+              final label = (info.labels[pkg] ?? '').toLowerCase();
+              if (label.isNotEmpty && clickedLower.contains(label)) {
+                chosen = pkg;
+                break;
+              }
+            }
+          }
+          out.add(AppLinkCandidate(url: c.url, package: chosen, source: c.source));
+          continue;
+        }
+        dropped = true;
+        continue;
+      }
+      out.add(c);
+    }
+    if (dropped) diag.add('unopenable=1');
+    return (list: out, droppedUnopenable: dropped);
   }
 
   static List<AppLinkCandidate> _mergeCandidates(List<AppLinkCandidate> base, List<AppLinkCandidate> extra, {int max = 8}) {

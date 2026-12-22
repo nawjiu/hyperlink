@@ -14,6 +14,7 @@ MANIFEST = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 APP_LABEL = "Hyperlink"
 EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
@@ -142,6 +143,15 @@ class MainActivity : FlutterActivity() {
                 }
             }
             out["packages"] = apps.toList()
+            val labels = LinkedHashMap<String, String>()
+            for (pkg in apps) {
+                try {
+                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                    labels[pkg] = packageManager.getApplicationLabel(ai).toString()
+                } catch (_: Exception) {
+                }
+            }
+            out["labels"] = labels
             out["allCount"] = all.size
             out["browsers"] = browsers.size
         } catch (e: Exception) {
@@ -241,7 +251,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
             stats["schemes"] = if (schemeCounts.isEmpty()) "-" else schemeCounts.entries.joinToString(",") { it.key + ":" + it.value }
-            result.success(mapOf("links" to captured.toList(), "stats" to stats))
+            result.success(mapOf("links" to captured.toList(), "stats" to stats, "clicked" to (stats["clicked"] ?: "")))
         }
 
         // 页面一开始就挂钩：window.open、location.assign/replace、DOM 变化监听，记录脚本动态拼/插的跳转地址
