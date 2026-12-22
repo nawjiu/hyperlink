@@ -2,7 +2,7 @@
 """CI 里生成 android/ 之后，把模板改造成 Hyperlink 需要的样子。
 
 做的事情：
-1. AndroidManifest.xml：应用名改成「Hyperlink」、加网络权限、<queries> 声明各 App scheme（带 host="*"）
+1. AndroidManifest.xml：应用名改成「Hyperlink」、加网络权限、<queries> 声明各 App scheme 与 http(s)（不带 host，才能匹配具体域名的 App Links）
 2. MainActivity.kt：写入一个极小原生通道 `hyperlink/launcher`，供 Dart 侧点名包名打开 App 深链
 """
 import pathlib
@@ -17,47 +17,47 @@ EXTRA = """    <uses-permission android:name="android.permission.INTERNET"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="snssdk1128" android:host="*"/>
+            <data android:scheme="snssdk1128"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="bilibili" android:host="*"/>
+            <data android:scheme="bilibili"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="vnd.youtube" android:host="*"/>
+            <data android:scheme="vnd.youtube"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="kwai" android:host="*"/>
+            <data android:scheme="kwai"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="xhsdiscover" android:host="*"/>
+            <data android:scheme="xhsdiscover"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="zhihu" android:host="*"/>
+            <data android:scheme="zhihu"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="smzdm" android:host="*"/>
+            <data android:scheme="smzdm"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="openApp.jdMobile" android:host="*"/>
+            <data android:scheme="openApp.jdMobile"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="openapp.jdmobile" android:host="*"/>
+            <data android:scheme="openapp.jdmobile"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="https" android:host="*"/>
+            <data android:scheme="https"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
-            <data android:scheme="http" android:host="*"/>
+            <data android:scheme="http"/>
         </intent>
     </queries>
 """
@@ -79,14 +79,14 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONTokener
 
 /**
  * Hyperlink：自带一个极小的原生通道 hyperlink/launcher。
  * - open(url, package?)：ACTION_VIEW 发 Intent；传 package 就 setPackage 点名目标 App；支持 intent://。
  * - resolve(url)：返回系统里能打开该网址/深链的「非浏览器」App 包名（浏览器「在 App 中打开」用的同一套 App Links 匹配）。
- * - probe(url)：用隐藏 WebView 真正加载页面、执行 JS，拦截运行时产生的 xxx:// / intent:// 跳转。
- *   静态 HTML 里找不到线索的页面（深链由脚本动态拼接 / 点按钮才触发）靠它兜底。
+ * - probe(url)：隐藏 WebView 真正加载页面、执行 JS，拦截运行时产生的 xxx:// / intent:// 跳转，返回 {links, stats}。
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "hyperlink/launcher"
@@ -94,7 +94,6 @@ class MainActivity : FlutterActivity() {
 
     private val probeReg = Regex("intent://[^\\s\"'<>\\\\]+|[a-zA-Z][a-zA-Z0-9+.\\-]{1,24}://[^\\s\"'<>\\\\]{2,460}")
 
-    // 浏览器类包名（识别「能打开网址的 App」时排除掉）
     private val browserPackages = setOf(
         "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
         "com.microsoft.emmx", "org.mozilla.firefox", "org.mozilla.firefox_beta",
@@ -148,14 +147,29 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun harvestJsPayload(json: String?, out: MutableSet<String>) {
+    private fun harvestJsPayload(json: String?, out: MutableSet<String>, stats: MutableMap<String, Any?>) {
         if (json.isNullOrEmpty() || json == "null") return
         try {
-            val decoded = JSONTokener(json).nextValue()
-            if (decoded !is String) return
-            val arr = JSONArray(decoded)
-            for (i in 0 until arr.length()) {
-                extractProbeLinks(arr.optString(i), out)
+            val outer = JSONTokener(json).nextValue()
+            if (outer !is String) return
+            val obj = JSONTokener(outer).nextValue()
+            if (obj is JSONObject) {
+                val clicks = obj.optInt("clicks", -1)
+                if (clicks >= 0) stats["clicks"] = clicks
+                val added = obj.optInt("added", -1)
+                if (added > 0) stats["lastAdded"] = added
+                val cap = obj.optJSONArray("cap")
+                if (cap != null) {
+                    stats["capCount"] = (stats["capCount"] as? Int ?: 0) + cap.length()
+                    for (i in 0 until cap.length()) extractProbeLinks(cap.optString(i), out)
+                }
+                val items = obj.optJSONArray("items")
+                if (items != null) {
+                    stats["itemsCount"] = items.length()
+                    for (i in 0 until items.length()) extractProbeLinks(items.optString(i), out)
+                }
+            } else if (obj is JSONArray) {
+                for (i in 0 until obj.length()) extractProbeLinks(obj.optString(i), out)
             }
         } catch (_: Exception) {
         }
@@ -164,12 +178,15 @@ class MainActivity : FlutterActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun probePage(url: String, result: MethodChannel.Result) {
         if (probing) {
-            result.success(emptyList<String>())
+            result.success(mapOf("links" to emptyList<String>(), "stats" to mapOf("busy" to true)))
             return
         }
         probing = true
         val main = Handler(Looper.getMainLooper())
         val captured = LinkedHashSet<String>()
+        val stats = LinkedHashMap<String, Any?>()
+        stats["pageFinished"] = false
+        stats["clicks"] = 0
         var finished = false
         var web: WebView? = null
         var softPosted = false
@@ -182,17 +199,21 @@ class MainActivity : FlutterActivity() {
             try { web?.destroy() } catch (_: Exception) {}
             web = null
             probing = false
-            result.success(captured.toList())
+            stats["linksCount"] = captured.size
+            result.success(mapOf("links" to captured.toList(), "stats" to stats))
         }
 
-        // 点一下页面里“打开App / 在App中打开”之类的按钮，再返回脚本钩子攒到的地址
-        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去).{0,6}(app|客户端|应用)|在.{0,4}(app|应用).{0,4}打开|立即打开|open\\s+in\\s+app|open\\s+app/i;var all=document.querySelectorAll('a,button,div,span');var clicked=0;for(var i=0;i<all.length&&clicked<3;i++){var el=all[i];if(el.children&&el.children.length>2)continue;var t=(el.innerText||el.textContent||'').trim();if(t.length>0&&t.length<=16&&re.test(t)){try{el.click();clicked++;}catch(e){}}}var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify(c);}catch(e){return '[]';}})()"
-        // 把渲染后的 DOM 属性 / 整段 HTML 收集回来，交给原生正则再筛一遍
-        val collectJs = "(function(){try{var out=[];function rec(v){if(v&&typeof v==='string')out.push(v);}var attrs=['href','data-href','data-url','data-scheme','data-deeplink','data-link','onclick'];var els=document.querySelectorAll('a[href],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[onclick]');for(var i=0;i<els.length&&i<600;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute(attrs[j]);if(v)rec(v);}}var html=document.documentElement?document.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);return JSON.stringify(out);}catch(e){return '[]';}})()"
-        // 页面一开始就挂钩 window.open 等，记下脚本动态拼出来的跳转地址
-        val hookJs = "(function(){try{if(window.__hlHooked)return;window.__hlHooked=true;window.__hlCap=window.__hlCap||[];window.__hlRec=function(u){try{if(typeof u==='string'&&u.length>2)window.__hlCap.push(u);}catch(e){}};var _o=window.open;window.open=function(u){window.__hlRec(String(u));try{return _o?_o.apply(window,arguments):null;}catch(e){return null;}};}catch(e){}})()"
+        // 页面一开始就挂钩：window.open、location.assign/replace、DOM 变化监听，记录脚本动态拼/插的跳转地址
+        val hookJs = "(function(){try{if(window.__hlHooked)return;window.__hlHooked=true;window.__hlCap=window.__hlCap||[];window.__hlRec=function(u){try{if(typeof u==='string'&&u.length>2&&window.__hlCap.length<200)window.__hlCap.push(u);}catch(e){}};var _o=window.open;window.open=function(u){window.__hlRec(String(u));try{return _o?_o.apply(window,arguments):null;}catch(e){return null;}};try{var _a=Location.prototype.assign;Location.prototype.assign=function(u){window.__hlRec(String(u));return _a.call(this,u);};}catch(e){}try{var _r=Location.prototype.replace;Location.prototype.replace=function(u){window.__hlRec(String(u));return _r.call(this,u);};}catch(e){}try{var mo=new MutationObserver(function(ms){for(var i=0;i<ms.length&&i<60;i++){var m=ms[i];if(m.type==='attributes'&&m.target&&m.target.getAttribute){var v=m.target.getAttribute(m.attributeName);if(v)window.__hlRec(String(v).substring(0,500));}else if(m.addedNodes){for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n&&n.nodeType===1&&n.outerHTML)window.__hlRec(String(n.outerHTML).substring(0,1500));}}}});var start=function(){try{mo.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['href','src','data-url','data-href','data-scheme','data-deeplink','onclick']});}catch(e){}};if(document.documentElement)start();else document.addEventListener('DOMContentLoaded',start);}catch(e){}}catch(e){}})()"
 
-        main.postDelayed({ finish() }, 15000)
+        // 点一下页面里“打开App / 在App中打开 / 立即打开”之类的按钮，返回期间抓到的地址
+        val clickJs = "(function(){try{var re=/(打开|前往|启动|跳转|去).{0,8}(app|客户端|应用)|在.{0,6}(app|应用).{0,6}打开|立即打开|open\\s+in\\s+app|open\\s+app|下载.{0,4}(app|客户端)/i;var idre=/(open.?app|openapp|open_app|launch.?app|download.?app|go.?app|app.?open|open.?client)/i;var nodes=document.querySelectorAll('a,button,[role=button],[onclick],div,span');var count=0;for(var i=0;i<nodes.length&&count<8;i++){var el=nodes[i];if(!el)continue;if(el.children&&el.children.length>3)continue;var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();var attr=(el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-action')||'');var hit=(t.length>0&&t.length<=20&&re.test(t))||idre.test(attr);if(!hit||el.__hlClicked)continue;el.__hlClicked=true;try{el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(e){}try{el.click();}catch(e){}count++;}window.__hlClickCount=(window.__hlClickCount||0)+count;var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,added:count});}catch(e){return JSON.stringify({cap:[],clicks:0,added:0});}})()"
+
+        // 收集渲染后的 DOM 属性 / 整段 HTML（最多 300KB），交给 Kotlin 正则再筛
+        val collectJs = "(function(){try{var out=[];var attrs=['href','src','data-href','data-url','data-scheme','data-deeplink','data-link','data-appurl','onclick'];var els=document.querySelectorAll('a[href],[src],[data-href],[data-url],[data-scheme],[data-deeplink],[data-link],[data-appurl],[onclick]');for(var i=0;i<els.length&&i<800;i++){var e=els[i];for(var j=0;j<attrs.length;j++){var v=e.getAttribute&&e.getAttribute(attrs[j]);if(v)out.push(String(v).substring(0,500));}}var html=document.documentElement?document.documentElement.innerHTML:'';if(html)out.push(html.length>300000?html.substring(0,300000):html);var c=window.__hlCap||[];window.__hlCap=[];return JSON.stringify({cap:c,clicks:window.__hlClickCount||0,items:out});}catch(e){return JSON.stringify({cap:[],clicks:0,items:[]});}})()"
+
+        main.postDelayed({ finish() }, 18000)
+        stats["started"] = true
         main.post {
             try {
                 val wv = WebView(this@MainActivity)
@@ -230,33 +251,42 @@ class MainActivity : FlutterActivity() {
 
                     override fun onPageFinished(view: WebView?, u: String?) {
                         super.onPageFinished(view, u)
+                        stats["pageFinished"] = true
                         if (softPosted || finished) return
                         softPosted = true
+                        // 多轮：先收集，再点按钮，再点一次，最后收集一次
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
-                                view?.evaluateJavascript(collectJs) { json -> harvestJsPayload(json, captured) }
+                                view?.evaluateJavascript(collectJs) { json -> harvestJsPayload(json, captured, stats) }
                             } catch (_: Exception) {
                             }
-                        }, 700)
+                        }, 900)
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
-                                view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured) }
+                                view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured, stats) }
                             } catch (_: Exception) {
                             }
-                        }, 1400)
+                        }, 1700)
+                        main.postDelayed({
+                            if (finished) return@postDelayed
+                            try {
+                                view?.evaluateJavascript(clickJs) { json -> harvestJsPayload(json, captured, stats) }
+                            } catch (_: Exception) {
+                            }
+                        }, 3200)
                         main.postDelayed({
                             if (finished) return@postDelayed
                             try {
                                 view?.evaluateJavascript(collectJs) { json ->
-                                    harvestJsPayload(json, captured)
+                                    harvestJsPayload(json, captured, stats)
                                     finish()
                                 }
                             } catch (_: Exception) {
                                 finish()
                             }
-                        }, 3000)
+                        }, 4300)
                     }
                 }
                 wv.webChromeClient = WebChromeClient()
@@ -273,6 +303,7 @@ class MainActivity : FlutterActivity() {
                 web = wv
                 wv.loadUrl(url)
             } catch (e: Exception) {
+                stats["error"] = e.javaClass.simpleName
                 finish()
             }
         }
@@ -317,7 +348,7 @@ class MainActivity : FlutterActivity() {
                     "probe" -> {
                         val url = call.argument<String>("url")
                         if (url.isNullOrEmpty() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-                            result.success(emptyList<String>())
+                            result.success(mapOf("links" to emptyList<String>(), "stats" to mapOf("skipped" to true)))
                         } else {
                             probePage(url, result)
                         }

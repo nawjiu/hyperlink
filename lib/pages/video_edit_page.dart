@@ -268,8 +268,19 @@ class _VideoEditPageState extends State<VideoEditPage> {
     } else if (result.hasAppLink) {
       _toast('当前链接的 App 直达地址：${result.appLink}');
     } else {
-      _toast('没找到可用的 App 跳转地址，保存后点开会交给系统处理');
+      _toast('没找到可用的 App 跳转地址；可点「复制诊断」发给开发者排查（不含链接原文）');
     }
+  }
+
+  /// 把最近一次页面识别的分层诊断信息复制到剪贴板（只有各层数量/状态，不含链接原文）
+  Future<void> _copyDiagnostics() async {
+    final text = VideoPlatforms.lastDiagnostics;
+    if (text.trim().isEmpty) {
+      _toast('还没有诊断信息，先输入链接或点一次「尝试识别跳转地址」');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: 'Hyperlink 识别诊断：$text'));
+    _toast('诊断信息已复制（不含链接原文），可粘贴发给开发者');
   }
 
   Future<void> _pasteFromClipboard() async {
@@ -886,23 +897,42 @@ class _VideoEditPageState extends State<VideoEditPage> {
                       ],
                       if (_parsed != null && _parsed!.hasUrl && !_parsed!.hasAppLink) ...[
                         const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: _detecting ? null : _tryDetectAppLink,
-                          icon: _detecting
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-                                )
-                              : const Icon(Icons.travel_explore_rounded, size: 17),
-                          label: Text(_detecting ? '正在尝试识别…' : '尝试识别跳转地址'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.primary,
-                            side: const BorderSide(color: Color(0xFFC9C5FB)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                            textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                          ),
+                        Wrap(
+                          spacing: 4,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _detecting ? null : _tryDetectAppLink,
+                              icon: _detecting
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                                    )
+                                  : const Icon(Icons.travel_explore_rounded, size: 17),
+                              label: Text(_detecting ? '正在尝试识别…' : '尝试识别跳转地址'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.primary,
+                                side: const BorderSide(color: Color(0xFFC9C5FB)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _detecting ? null : _copyDiagnostics,
+                              icon: const Icon(Icons.bug_report_outlined, size: 15),
+                              label: const Text('复制诊断'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.sub,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                minimumSize: const Size(0, 34),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ],

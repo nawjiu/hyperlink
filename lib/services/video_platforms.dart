@@ -608,6 +608,8 @@ class VideoPlatforms {
         final location = response.headers['location'];
         if (response.statusCode >= 300 && response.statusCode < 400 && location != null && location.isNotEmpty) {
           final next = current.resolve(location);
+          final ns = next.scheme.toLowerCase();
+          if (ns != 'http' && ns != 'https') return next.toString();
           current = next;
           lastUrl = next.toString();
           continue;
@@ -634,6 +636,9 @@ class VideoPlatforms {
 
   static const MethodChannel _launcherChannel = MethodChannel('hyperlink/launcher');
 
+  /// 最近一次页面识别的诊断信息（不含链接原文，只记录每层返回的数量/状态，方便排查）
+  static String lastDiagnostics = '';
+
   static const String _wechatUa =
       'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.40.2420(0x28002837) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
 
@@ -657,25 +662,39 @@ class VideoPlatforms {
   }
 
   /// 隐藏 WebView 探针：真正加载页面并执行 JS，由原生侧拦下运行时触发的 scheme / intent 跳转
-  static Future<List<AppLinkCandidate>> _probePageWithWebView(String url) async {
+  static Future<({List<AppLinkCandidate> candidates, String diag})> _probePageWithWebView(String url) async {
     try {
       final res = await _launcherChannel
-          .invokeMethod<List<Object?>>('probe', <String, Object?>{'url': url})
-          .timeout(const Duration(seconds: 22));
-      if (res == null || res.isEmpty) return const <AppLinkCandidate>[];
+          .invokeMethod<Map<Object?, Object?>>('probe', <String, Object?>{'url': url})
+          .timeout(const Duration(seconds: 24));
+      if (res == null) return (candidates: const <AppLinkCandidate>[], diag: 'probe=null');
+      final rawLinks = res['links'];
+      final rawStats = res['stats'];
+      final stats = <String, String>{};
+      if (rawStats is Map) {
+        rawStats.forEach((k, v) => stats['$k'] = '$v');
+      }
       final out = <AppLinkCandidate>[];
       final seen = <String>{};
-      for (final raw in res.whereType<String>()) {
-        final link = _normalizeProbeLink(raw);
-        if (link == null) continue;
-        final key = link.toLowerCase();
-        if (!seen.add(key)) continue;
-        out.add(AppLinkCandidate(url: link, source: '页面运行脚本时触发的跳转（WebView 探针）'));
-        if (out.length >= 6) break;
+      final schemes = <String>{};
+      if (rawLinks is List) {
+        for (final raw in rawLinks.whereType<String>()) {
+          final link = _normalizeProbeLink(raw);
+          if (link == null) continue;
+          final key = link.toLowerCase();
+          if (!seen.add(key)) continue;
+          schemes.add(link.substring(0, link.indexOf('://') + 3));
+          out.add(AppLinkCandidate(url: link, source: '页面运行脚本时触发的跳转（WebView 探针）'));
+          if (out.length >= 6) break;
+        }
       }
-      return out;
-    } catch (_) {
-      return const <AppLinkCandidate>[];
+      final buffer = StringBuffer('probe=fin:${stats['pageFinished']},clk:${stats['clicks']},cap:${stats['capCount'] ?? 0},lnk:${stats['linksCount'] ?? (rawLinks is List ? rawLinks.length : 0)}');
+      if (schemes.isNotEmpty) buffer.write(',sch:${schemes.join('/')}');
+      if (stats['error'] != null) buffer.write(',err:${stats['error']}');
+      if (stats['busy'] != null) buffer.write(',busy');
+      return (candidates: out, diag: buffer.toString());
+    } catch (e) {
+      return (candidates: const <AppLinkCandidate>[], diag: 'probeErr=${e.runtimeType}');
     }
   }
 
@@ -706,26 +725,33 @@ class VideoPlatforms {
   /// 3. 页面引用的同域外链 JS 文件（单页应用的深链常常拼在脚本里）
   /// 4. 上面都空时换微信 UA 再抓一次（有些站点只对微信内置浏览器输出唤起脚本）
   static Future<List<AppLinkCandidate>> extractPageAppLinks(String url) async {
+    final diag = <String>[];
     final client = http.Client();
     try {
       final page = await _fetchHtml(client, url).timeout(const Duration(seconds: 12));
       final finalUri = page?.finalUri ?? url;
       final systemPackages = await _resolveSystemApps(finalUri);
+      diag.add('http=${page == null ? 'fail' : page.html.length}');
+      diag.add('sys=${systemPackages.length}${systemPackages.isEmpty ? '' : '[${systemPackages.join(',')}]'}');
 
       if (page == null) {
         var fallback = _systemCandidates(finalUri, systemPackages);
         if (fallback.isEmpty) {
-          final probed = await _probePageWithWebView(finalUri);
-          fallback = _mergeCandidates(fallback, probed, max: 8);
+          final probe = await _probePageWithWebView(finalUri);
+          diag.add(probe.diag);
+          fallback = _mergeCandidates(fallback, probe.candidates, max: 8);
         }
+        lastDiagnostics = diag.join(' | ');
         return fallback;
       }
 
       var list = _parsePageAppLinks(page.html, finalUri, systemPackages);
+      diag.add('static=${list.length}');
 
       // 页面 HTML 里线索不够时，再扫页面引用的外部 JS（很多单页应用的深链拼在脚本文件里）
       if (list.length < 3) {
         final fromScripts = await _scanExternalScripts(client, page.html, finalUri);
+        diag.add('scripts=${fromScripts.length}');
         list = _mergeCandidates(list, fromScripts, max: 8);
       }
 
@@ -739,13 +765,15 @@ class VideoPlatforms {
             list = _mergeCandidates(list, fromScripts, max: 8);
           }
         }
+        diag.add('wechat=${list.length}');
       }
 
       // 静态 HTML / 脚本里都没找到：用隐藏 WebView 真正跑一遍页面 JS，拦下运行时触发的 xxx:// / intent://
       // （对应浏览器里「在 App 中打开」的场景：深链由脚本动态拼接、或点了“打开 App”按钮才触发）
       if (list.isEmpty) {
-        final probed = await _probePageWithWebView(finalUri);
-        list = _mergeCandidates(list, probed, max: 8);
+        final probe = await _probePageWithWebView(finalUri);
+        diag.add(probe.diag);
+        list = _mergeCandidates(list, probe.candidates, max: 8);
       }
 
       // 页面里拿到的自定义 scheme（如 kwai://、smzdm://）如果没带包名，再问系统能不能匹配到处理它的 App，
@@ -765,8 +793,12 @@ class VideoPlatforms {
         }
         list = enriched;
       }
+      diag.add('final=${list.length}');
+      lastDiagnostics = diag.join(' | ');
       return list;
-    } catch (_) {
+    } catch (e) {
+      diag.add('err=${e.runtimeType}');
+      lastDiagnostics = diag.join(' | ');
       return const <AppLinkCandidate>[];
     } finally {
       client.close();
@@ -807,7 +839,18 @@ class VideoPlatforms {
         try {
           await response.stream.drain<void>().timeout(const Duration(seconds: 3));
         } catch (_) {}
-        current = current.resolve(location);
+        final next = current.resolve(location);
+        final nextScheme = next.scheme.toLowerCase();
+        if (nextScheme != 'http' && nextScheme != 'https') {
+          // 服务器直接 302 到 App scheme / intent://（浏览器遇到这种就会弹「打开 App」），
+          // 包装成一条 meta refresh 页面交给页面识别规则
+          final escaped = next.toString().replaceAll('"', '&quot;');
+          return (
+            html: '<html><head><meta http-equiv="refresh" content="0;url=$escaped"></head></html>',
+            finalUri: current.toString(),
+          );
+        }
+        current = next;
         continue;
       }
       if (response.statusCode != 200) {
