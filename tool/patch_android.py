@@ -191,60 +191,12 @@ class MainActivity : FlutterActivity() {
         return out
     }
 
-    private val paramSchemeReg = Regex("[?&](?:android_scheme|ios_scheme|scheme|schema|deeplink|deep_link|appurl|app_url|url|redirect_url|redirect_uri)=([^&\"'\\s<>]+)", RegexOption.IGNORE_CASE)
-
-    // 只剔除 WebView JSBridge 和宿主通信用的假地址（bytedance://dispatch_message/、setResult、__jsbridge）。
-    // 不能按 scheme 名一刀切：bds:// 是皮皮虾等 App 的真实深链，nativeapp:// 也有 App 在用。
-    private fun isNoisyBridgeLink(lower: String): Boolean {
-        if (lower.contains("dispatch_message") || lower.contains("__jsbridge")) return true
-        return lower.startsWith("bytedance://") && lower.contains("setresult")
-    }
-
-    private fun isAppSchemeLink(raw: String): Boolean {
-        val lower = raw.lowercase()
-        if (lower.startsWith("http://") || lower.startsWith("https://") ||
-            lower.startsWith("about:fail:") || lower.startsWith("about:") || lower.startsWith("javascript:") ||
-            lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("file:")) return false
-        if (isNoisyBridgeLink(lower)) return false
-        return lower.contains("://")
-    }
-
-    private fun decodeRepeated(value: String): String {
-        var s = value
-        for (i in 0 until 3) {
-            try {
-                val d = java.net.URLDecoder.decode(s, "UTF-8")
-                if (d == s) break
-                s = d
-            } catch (_: Exception) {
-                break
-            }
-        }
-        return s
-    }
-
     private fun extractProbeLinks(text: String?, out: MutableSet<String>) {
         if (text.isNullOrEmpty()) return
         val cleaned = text.replace("&amp;", "&").replace("\\/", "/")
         for (m in probeReg.findAll(cleaned)) {
             val raw = m.value.trim()
-            if (raw.length in 5..800 && isAppSchemeLink(raw)) out.add(raw)
-        }
-        // Redirector pages often carry the real app address inside a parameter:
-        // ...?scheme=snssdk905678%3A%2F%2Fpoi%2F... or android_scheme=... ; decode and extract again.
-        if (cleaned.contains("scheme=", ignoreCase = true) || cleaned.contains("schema=", ignoreCase = true) || cleaned.contains("url=", ignoreCase = true)) {
-            for (m in paramSchemeReg.findAll(cleaned)) {
-                val decoded = decodeRepeated(m.groupValues[1]).trim()
-                if (decoded.length !in 5..800) continue
-                if (probeReg.matches(decoded) && isAppSchemeLink(decoded)) {
-                    out.add(decoded)
-                } else {
-                    for (mm in probeReg.findAll(decoded)) {
-                        val raw = mm.value.trim()
-                        if (raw.length in 5..800 && isAppSchemeLink(raw)) out.add(raw)
-                    }
-                }
-            }
+            if (raw.length in 5..800) out.add(raw)
         }
     }
 
@@ -353,11 +305,7 @@ class MainActivity : FlutterActivity() {
                 wv.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val u = request?.url?.toString() ?: return false
-                        if (u.startsWith("http://") || u.startsWith("https://")) {
-                            // 中间跳转页（zlink 等）常把真正的 App 地址放在 scheme= / android_scheme= 参数里，顺手提取
-                            extractProbeLinks(u, captured)
-                            return false
-                        }
+                        if (u.startsWith("http://") || u.startsWith("https://")) return false
                         if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
                         extractProbeLinks(u, captured)
                         return true
@@ -366,10 +314,7 @@ class MainActivity : FlutterActivity() {
                     @Deprecated("Deprecated in Java")
                     override fun shouldOverrideUrlLoading(view: WebView?, u: String?): Boolean {
                         if (u.isNullOrEmpty()) return false
-                        if (u.startsWith("http://") || u.startsWith("https://")) {
-                            extractProbeLinks(u, captured)
-                            return false
-                        }
+                        if (u.startsWith("http://") || u.startsWith("https://")) return false
                         if (u.startsWith("about:") || u.startsWith("javascript:") || u.startsWith("data:") || u.startsWith("blob:")) return true
                         extractProbeLinks(u, captured)
                         return true
@@ -377,7 +322,6 @@ class MainActivity : FlutterActivity() {
 
                     override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, u, favicon)
-                        if (!u.isNullOrEmpty()) extractProbeLinks(u, captured)
                         try {
                             view?.evaluateJavascript(hookJs, null)
                         } catch (_: Exception) {
@@ -428,7 +372,7 @@ class MainActivity : FlutterActivity() {
                             } catch (_: Exception) {
                                 finish()
                             }
-                        }, 6500)
+                        }, 5300)
                     }
                 }
                 wv.webChromeClient = WebChromeClient()
