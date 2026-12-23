@@ -645,8 +645,8 @@ class VideoPlatforms {
     'http', 'https', 'javascript', 'mailto', 'tel', 'sms', 'data', 'file', 'content', 'about',
     'blob', 'ftp', 'ftps', 'ws', 'wss', 'intent', 'market', 'android', 'vnd', 'magnet', 'ed2k',
     'thunder', 'urn', 'view-source',
-    // WebView JSBridge 传输用的假 scheme，不是真正的跳转地址
-    'nativeapp', 'bds',
+    // 注意：bds（皮皮虾）、nativeapp 等都是真实 App 的深链协议，不能放进通用保留 scheme 里屏蔽，
+    // 是否是 JSBridge 假地址只在 _normalizeProbeLink 里按具体形态判断
     // 支付类 scheme 不当作网页的 App 跳转目标（很多购物页里都混着 alipays:// 支付链接）
     'alipays', 'alipay', 'alipayqr', 'alipayhk', 'unionpay',
   };
@@ -767,8 +767,10 @@ class VideoPlatforms {
     }
     final lower = v.toLowerCase();
     if (lower.startsWith('http://') || lower.startsWith('https://')) return null;
-    // WebView JSBridge 用来和宿主通信的假地址（bytedance://dispatch_message/、nativeapp://…），不是内容跳转
-    if (lower.contains('dispatch_message') || lower.contains('setresult') || lower.contains('__jsbridge')) return null;
+    // 只剔除 WebView JSBridge 和宿主通信用的假地址（bytedance://dispatch_message/、bytedance://setResult、__jsbridge 等）。
+    // 不能按 scheme 名一刀切：bds:// 是皮皮虾等 App 的真实深链，nativeapp:// 也有 App 在用。
+    if (lower.contains('dispatch_message') || lower.contains('__jsbridge')) return null;
+    if (lower.startsWith('bytedance://') && lower.contains('setresult')) return null;
     final idx = v.indexOf('://');
     if (idx <= 0) return null;
     final scheme = v.substring(0, idx).toLowerCase();
